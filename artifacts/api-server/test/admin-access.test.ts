@@ -1,20 +1,24 @@
 import assert from "node:assert/strict";
-import { after, test } from "node:test";
+import { after, before, test } from "node:test";
 import { once } from "node:events";
+import { eq } from "drizzle-orm";
 
 // Some public widget routes start housekeeping intervals at import time. They
 // are unrelated to these request tests, so prevent them keeping the test process
 // alive; the real application runtime is unchanged.
 const originalSetInterval = globalThis.setInterval;
 globalThis.setInterval = (() => ({ unref() {} })) as unknown as typeof setInterval;
-const [{ default: app }, { pool }] = await Promise.all([
+const [{ default: app }, { db, pool, companiesTable }] = await Promise.all([
   import("../src/app"),
   import("@workspace/db"),
 ]);
 globalThis.setInterval = originalSetInterval;
 
-const password = "admin-access-test-password";
-process.env.SESSION_SECRET = password;
+const password = "admin-access-test-dashboard-password";
+const sessionSecret = "admin-access-test-session-signing-secret";
+process.env.NODE_ENV = "development";
+process.env.DASHBOARD_PASSWORD = password;
+process.env.SESSION_SECRET = sessionSecret;
 process.env.RESEND_WEBHOOK_SECRET = "whsec_" + Buffer.from("admin-access-test-secret").toString("base64");
 process.env.STRIPE_WEBHOOK_SECRET = "admin-access-test-stripe-secret";
 process.env.TWILIO_AUTH_TOKEN = "admin-access-test-twilio-token";
@@ -23,12 +27,25 @@ process.env.VOICE_PUBLIC_BASE_URL = "https://crew-on.replit.app";
 const server = app.listen(0);
 await once(server, "listening");
 const baseUrl = `http://127.0.0.1:${(server.address() as { port: number }).port}/api`;
+let companyId: number | undefined;
+
+before(async () => {
+  const [company] = await db.insert(companiesTable).values({
+    name: "Synthetic CREWON Auth Test",
+    phone: "07000000000",
+    email: "auth-test@example.invalid",
+  }).returning({ id: companiesTable.id });
+  companyId = company.id;
+});
 
 after(async () => {
   server.closeAllConnections();
   await new Promise<void>((resolve, reject) => {
     server.close((error) => error ? reject(error) : resolve());
   });
+  if (companyId !== undefined) {
+    await db.delete(companiesTable).where(eq(companiesTable.id, companyId));
+  }
   await pool.end();
 });
 
@@ -68,6 +85,13 @@ test("customer enquiry APIs require sign-in and the owner session can review cal
   });
   assert.equal(incorrect.status, 401);
 
+  const signingSecretIsNotPreviewPassword = await fetch(`${baseUrl}/auth/login`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ password: sessionSecret }),
+  });
+  assert.equal(signingSecretIsNotPreviewPassword.status, 401);
+
   const login = await fetch(`${baseUrl}/auth/login`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -78,6 +102,20 @@ test("customer enquiry APIs require sign-in and the owner session can review cal
   assert.ok(sessionCookie, "successful sign-in should issue a session cookie");
   assert.match(login.headers.get("set-cookie") ?? "", /HttpOnly/i);
   assert.equal((await (await get("/auth/check", sessionCookie)).json()).authenticated, true);
+
+  const previousNodeEnv = process.env.NODE_ENV;
+  let legacyProductionLogin: Response;
+  try {
+    process.env.NODE_ENV = "production";
+    legacyProductionLogin = await fetch(`${baseUrl}/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ password: sessionSecret }),
+    });
+  } finally {
+    process.env.NODE_ENV = previousNodeEnv;
+  }
+  assert.equal(legacyProductionLogin.status, 200);
 
   for (const path of ["/calls", "/email-threads"]) {
     const response = await get(path, sessionCookie);

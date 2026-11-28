@@ -6,8 +6,9 @@ const router = Router();
 /**
  * POST /auth/login
  * Body: { password: string }
- * Validates the password against SESSION_SECRET and issues a signed session
- * cookie on success.  Returns 401 on wrong password, 503 if SESSION_SECRET
+ * In development, a configured DASHBOARD_PASSWORD is the login password;
+ * otherwise SESSION_SECRET remains the legacy login fallback. SESSION_SECRET
+ * always signs the session. Returns 401 on wrong password, 503 if SESSION_SECRET
  * is not configured.
  */
 router.post("/auth/login", (req, res): void => {

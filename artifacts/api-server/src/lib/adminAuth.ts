@@ -4,8 +4,9 @@
  * Security model
  * ──────────────
  * A session cookie is only issued after the caller presents the correct admin
- * password (== SESSION_SECRET env var) via POST /api/auth/login. The server
- * never auto-issues a session to unauthenticated requests.
+ * password via POST /api/auth/login. In development, DASHBOARD_PASSWORD can
+ * override the legacy SESSION_SECRET login so preview access is separate from
+ * the key used to sign sessions. SESSION_SECRET always signs session tokens.
  *
  * The cookie is:
  *   – HttpOnly   → inaccessible to embedded JavaScript on third-party sites
@@ -16,7 +17,8 @@
  *     knowledge of the server-side secret
  *
  * Fails closed: if SESSION_SECRET is not set, every login attempt is rejected
- * and every adminOnly check returns 401.
+ * and every adminOnly check returns 401. In development, DASHBOARD_PASSWORD
+ * is an optional login-only override; production behavior remains unchanged.
  */
 import { createHmac, timingSafeEqual, randomBytes } from "crypto";
 import type { Request, Response, NextFunction } from "express";
@@ -26,6 +28,13 @@ const MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 
 function getSecret(): string | null {
   return process.env.SESSION_SECRET ?? null;
+}
+
+function getLoginPassword(): string | null {
+  if (process.env.NODE_ENV === "development" && process.env.DASHBOARD_PASSWORD) {
+    return process.env.DASHBOARD_PASSWORD;
+  }
+  return getSecret();
 }
 
 function sign(value: string, secret: string): string {
@@ -52,7 +61,7 @@ function verify(signed: string, secret: string): boolean {
 
 /**
  * Validate the provided password and, if correct, set an admin session cookie.
- * Returns true on success, false on incorrect password or missing SESSION_SECRET.
+ * Returns null on incorrect password or missing signing/login configuration.
  */
 export function issueSessionIfValid(
   password: string,
@@ -60,12 +69,13 @@ export function issueSessionIfValid(
   res: Response
 ): string | null {
   const secret = getSecret();
-  if (!secret) return null;
+  const loginPassword = getLoginPassword();
+  if (!secret || !loginPassword) return null;
 
-  // Constant-time comparison against SESSION_SECRET
+  // Constant-time comparison against the configured login password.
   try {
     const a = Buffer.from(password);
-    const b = Buffer.from(secret);
+    const b = Buffer.from(loginPassword);
     if (a.length !== b.length) return null;
     if (!timingSafeEqual(a, b)) return null;
   } catch {
