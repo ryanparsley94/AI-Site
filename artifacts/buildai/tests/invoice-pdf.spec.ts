@@ -21,6 +21,10 @@ const company: Company = {
 async function openInvoice(page: Page, branding: Partial<Company> = {}, record: Invoice = invoice) {
   await page.route("**/api/**", async route => {
     const path = new URL(route.request().url()).pathname;
+    if (path.endsWith("/api/auth/check")) {
+      await route.fulfill({ json: { authenticated: true } });
+      return;
+    }
     const json = path === "/api/company" ? { ...company, ...branding }
       : path === "/api/invoices" ? [record]
       : path === `/api/invoices/${record.id}` ? record
@@ -31,6 +35,24 @@ async function openInvoice(page: Page, branding: Partial<Company> = {}, record: 
   await page.getByRole("button", { name: /INV-601/ }).click();
   await expect(page.getByTestId("button-download-invoice-pdf")).toBeEnabled();
 }
+
+test("unauthenticated browsers remain blocked from invoice data", async ({ page }) => {
+  let invoiceRequests = 0;
+  await page.route("**/api/**", async route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith("/api/auth/check")) {
+      await route.fulfill({ json: { authenticated: false } });
+      return;
+    }
+    if (path.endsWith("/api/invoices")) invoiceRequests++;
+    await route.fulfill({ json: path.endsWith("/api/invoices") ? [invoice] : [] });
+  });
+
+  await page.goto("/invoices");
+  await expect(page.getByText("Sign in to your dashboard")).toBeVisible();
+  await expect(page.getByRole("button", { name: /INV-601/ })).toHaveCount(0);
+  expect(invoiceRequests).toBe(0);
+});
 
 async function download(page: Page, output: string) {
   const downloaded = page.waitForEvent("download");
