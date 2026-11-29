@@ -123,6 +123,42 @@ test("rejects a connected PostgreSQL server outside loopback", () => {
   );
 });
 
+test("accepts PostgreSQL's full-length IPv4 loopback CIDR identity", () => {
+  const target = resolveDisposableDatabaseTarget(env);
+  assert.doesNotThrow(() => assertDisposableDatabaseIdentity(target, {
+    database: target.database,
+    username: target.username,
+    host: "127.0.0.1/32",
+    port: target.port,
+  }));
+});
+
+test("rejects non-host CIDR identities even when their address is loopback", () => {
+  const target = resolveDisposableDatabaseTarget(env);
+  assert.throws(
+    () => assertDisposableDatabaseIdentity(target, {
+      database: target.database,
+      username: target.username,
+      host: "127.0.0.1/8",
+      port: target.port,
+    }),
+    /not a verified loopback target/,
+  );
+});
+
+test("rejects non-loopback PostgreSQL CIDR identities", () => {
+  const target = resolveDisposableDatabaseTarget(env);
+  assert.throws(
+    () => assertDisposableDatabaseIdentity(target, {
+      database: target.database,
+      username: target.username,
+      host: "192.0.2.10/32",
+      port: target.port,
+    }),
+    /not a verified loopback target/,
+  );
+});
+
 test("rejects a connected PostgreSQL port mismatch", () => {
   const target = resolveDisposableDatabaseTarget(env);
   assert.throws(

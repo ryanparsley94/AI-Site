@@ -64,6 +64,18 @@ function isLoopbackHost(host: string): boolean {
   return false;
 }
 
+function isVerifiedLoopbackServerAddress(value: string): boolean {
+  const cidr = /^(.*)\/(\d+)$/.exec(value);
+  if (!cidr) return isLoopbackHost(value);
+
+  const [, address, prefix] = cidr;
+  const version = isIP(address);
+  const fullLengthPrefix = version === 4 ? "32" : version === 6 ? "128" : null;
+  return fullLengthPrefix !== null
+    && prefix === fullLengthPrefix
+    && isLoopbackHost(address);
+}
+
 function containsProductionLabel(value: string): boolean {
   return /(^|[._-])(prod|production|live)([._-]|$)/i.test(value);
 }
@@ -122,7 +134,7 @@ export function assertDisposableDatabaseIdentity(
     return reject("The connected database identity does not match the disposable test target.");
   }
 
-  if (!actual.host || !isLoopbackHost(actual.host)) {
+  if (!actual.host || !isVerifiedLoopbackServerAddress(actual.host)) {
     return reject("The connected PostgreSQL server is not a verified loopback target.");
   }
 
