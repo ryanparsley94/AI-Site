@@ -2,7 +2,6 @@ import express from "express";
 import { pool } from "@workspace/db";
 import { isIP } from "node:net";
 
-const { Pool } = pg;
 const enabled = process.env.CREWON_DISPOSABLE_TEST === "1"
   && process.env.NODE_ENV !== "production";
 if (!enabled) throw new Error("The isolation probe requires explicit disposable-test opt-in.");
