@@ -6,7 +6,7 @@
   "scripts": {
     "test:marketing": "node test/build-marketing-delivery.mjs && node --test test/.marketing-delivery.test.mjs; result=$?; rm -f test/.marketing-delivery.test.mjs; exit $result",
     "test:quote-acceptance": "node test/build-quote-acceptance.mjs && node --test test/.quote-acceptance.test.mjs; result=$?; rm -f test/.quote-acceptance.test.mjs; exit $result",
-    "test:isolation-probe": "esbuild test/isolation-probe-server.mjs --bundle --platform=node --format=esm --outfile=/tmp/crewon-isolation-probe-self-contained.mjs && test -s /tmp/crewon-isolation-probe-self-contained.mjs && node --check /tmp/crewon-isolation-probe-self-contained.mjs && node /tmp/crewon-isolation-probe-self-contained.mjs",
+    "test:isolation-probe": "set -e; trap 'rm -f test/.isolation-probe-runtime.mjs' EXIT; esbuild test/isolation-probe-server.mjs --bundle --platform=node --format=esm --external:express --external:drizzle-orm/* --outfile=test/.isolation-probe-runtime.mjs; test -s test/.isolation-probe-runtime.mjs; node --check test/.isolation-probe-runtime.mjs; node test/.isolation-probe-runtime.mjs",
     "test:voice": "esbuild src/lib/voice-actions.test.ts --bundle --platform=node --format=esm --outfile=/tmp/buildai-voice-actions.test.mjs && node --test /tmp/buildai-voice-actions.test.mjs",
     "dev": "export NODE_ENV=development && pnpm run build && pnpm run start",
     "build": "node ./build.mjs",
