@@ -1,6 +1,10 @@
-import express from "express";
-import { pool } from "@workspace/db";
 import { isIP } from "node:net";
+import { createRequire } from "node:module";
+
+const requireFromApiServer = createRequire(import.meta.url);
+const requireFromDbPackage = createRequire(new URL("../../../lib/db/package.json", import.meta.url));
+const express = requireFromApiServer("express");
+const { Pool } = requireFromDbPackage("pg");
 
 const enabled = process.env.CREWON_DISPOSABLE_TEST === "1"
   && process.env.NODE_ENV !== "production";
@@ -28,6 +32,8 @@ if (JSON.stringify(target) !== JSON.stringify(appTarget)) {
   throw new Error("DATABASE_URL differs from CREWON_DISPOSABLE_DATABASE_URL.");
 }
 
+const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+
 const identity = async () => {
   const { rows } = await pool.query(
     "SELECT current_database() AS database, current_user AS username, inet_server_addr()::text AS host, inet_server_port() AS port",
@@ -35,9 +41,14 @@ const identity = async () => {
   const row = rows[0];
   const host = row?.host?.replace(/^\[|\]$/g, "").toLowerCase();
   const actual = { host, database: row?.database, username: row?.username, port: Number(row?.port) };
-  if (actual.host !== target.host || actual.database !== target.database
-    || actual.username !== target.username || actual.port !== target.port) {
-    throw new Error("Connected PostgreSQL identity does not match the declared disposable target.");
+  const mismatches = [
+    ...(actual.host !== target.host ? ["host"] : []),
+    ...(actual.database !== target.database ? ["database"] : []),
+    ...(actual.username !== target.username ? ["username"] : []),
+    ...(actual.port !== target.port ? ["port"] : []),
+  ];
+  if (mismatches.length > 0) {
+    throw new Error(`Connected PostgreSQL identity mismatch: ${mismatches.join(", ")}.`);
   }
   return actual;
 };
@@ -52,5 +63,14 @@ app.get("/api/__test/database-identity", async (_req, res) => {
   }
 });
 const port = Number(process.env.CREWON_TEST_API_PORT || 8129);
-await identity();
-app.listen(port, "127.0.0.1", () => console.log(`isolation probe listening on 127.0.0.1:${port}`));
+try {
+  await identity();
+} catch (error) {
+  await pool.end();
+  throw error;
+}
+
+const server = app.listen(port, "127.0.0.1", () => console.log(`isolation probe listening on 127.0.0.1:${port}`));
+process.once("SIGTERM", () => {
+  server.close(() => void pool.end());
+});
