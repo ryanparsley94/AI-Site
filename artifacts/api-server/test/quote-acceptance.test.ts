@@ -6,6 +6,7 @@ import { db, quotesTable, jobsTable, invoicesTable, contactsTable, companiesTabl
 import { blankQuoteWorkflow } from "@workspace/api-zod";
 import { financialFields } from "../src/lib/quote-workflow";
 import { quoteSharingRouter, publicQuoteRouter } from "../src/routes/quote-acceptance";
+import { assertDisposableTestDatabase } from "./support/disposable-database-guard";
 import quotesRouter from "../src/routes/quotes";
 import contactsRouter from "../src/routes/contacts";
 import importsRouter from "../src/routes/imports";
@@ -27,9 +28,7 @@ protectedApp.use("/api", adminOnly, quoteSharingRouter);
 const actual = protectedApp.listen(0);
 const origin = () => `http://127.0.0.1:${(server.address() as { port: number }).port}/api`;
 before(async () => {
-  if (process.env.CREWON_DISPOSABLE_TEST !== "1") {
-    throw new Error("Quote acceptance integration tests require CREWON_DISPOSABLE_TEST=1 and a disposable database.");
-  }
+  await assertDisposableTestDatabase(pool);
   const existing = await db.select({ id: companiesTable.id }).from(companiesTable).limit(1);
   if (existing.length) {
     throw new Error("Refusing to run destructive quote fixtures: the disposable database must have no companies.");

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { once } from "node:events";
 import { eq } from "drizzle-orm";
+import { assertDisposableTestDatabase } from "./support/disposable-database-guard";
 
 // Some public widget routes start housekeeping intervals at import time. They
 // are unrelated to these request tests, so prevent them keeping the test process
@@ -30,6 +31,11 @@ const baseUrl = `http://127.0.0.1:${(server.address() as { port: number }).port}
 let companyId: number | undefined;
 
 before(async () => {
+  await assertDisposableTestDatabase(pool);
+  const existing = await db.select({ id: companiesTable.id }).from(companiesTable).limit(1);
+  if (existing.length) {
+    throw new Error("Refusing to run admin fixtures: the disposable database must have no companies.");
+  }
   const [company] = await db.insert(companiesTable).values({
     name: "Synthetic CREWON Auth Test",
     phone: "07000000000",
