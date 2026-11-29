@@ -1,5 +1,6 @@
-import { isIP } from "node:net";
 import { createRequire } from "node:module";
+import { isIP } from "node:net";
+import { canonicalizePostgresHost, postgresHostMatches } from "./isolation-host.mjs";
 
 const requireFromApiServer = createRequire(import.meta.url);
 const requireFromDbPackage = createRequire(new URL("../../../lib/db/package.json", import.meta.url));
@@ -39,10 +40,10 @@ const identity = async () => {
     "SELECT current_database() AS database, current_user AS username, inet_server_addr()::text AS host, inet_server_port() AS port",
   );
   const row = rows[0];
-  const host = row?.host?.replace(/^\[|\]$/g, "").toLowerCase();
+  const host = canonicalizePostgresHost(row?.host);
   const actual = { host, database: row?.database, username: row?.username, port: Number(row?.port) };
   const mismatches = [
-    ...(actual.host !== target.host ? ["host"] : []),
+    ...(!postgresHostMatches(target.host, row?.host) ? ["host"] : []),
     ...(actual.database !== target.database ? ["database"] : []),
     ...(actual.username !== target.username ? ["username"] : []),
     ...(actual.port !== target.port ? ["port"] : []),
