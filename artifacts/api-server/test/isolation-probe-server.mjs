@@ -1,0 +1,57 @@
+import express from "express";
+import { pool } from "@workspace/db";
+import { isIP } from "node:net";
+
+const { Pool } = pg;
+const enabled = process.env.CREWON_DISPOSABLE_TEST === "1"
+  && process.env.NODE_ENV !== "production";
+if (!enabled) throw new Error("The isolation probe requires explicit disposable-test opt-in.");
+
+function expectedTarget(raw) {
+  const url = new URL(raw);
+  const host = url.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  const database = decodeURIComponent(url.pathname.replace(/^\/+/, ""));
+  const username = decodeURIComponent(url.username);
+  const port = Number(url.port || 5432);
+  const loopback = host === "localhost" || (isIP(host) === 4 && host.startsWith("127."));
+  if (!["postgres:", "postgresql:"].includes(url.protocol)
+    || !loopback || !/(^|[_-])(test|testing|disposable)([_-]|$)/i.test(database)
+    || /(^|[._-])(prod|production|live)([._-]|$)/i.test(`${host}.${database}.${username}`)
+    || !username || !Number.isInteger(port)) {
+    throw new Error("Refusing to start the browser preflight against a non-loopback or non-disposable database.");
+  }
+  return { host, database, username, port };
+}
+
+const target = expectedTarget(process.env.CREWON_DISPOSABLE_DATABASE_URL);
+const appTarget = expectedTarget(process.env.DATABASE_URL);
+if (JSON.stringify(target) !== JSON.stringify(appTarget)) {
+  throw new Error("DATABASE_URL differs from CREWON_DISPOSABLE_DATABASE_URL.");
+}
+
+const identity = async () => {
+  const { rows } = await pool.query(
+    "SELECT current_database() AS database, current_user AS username, inet_server_addr()::text AS host, inet_server_port() AS port",
+  );
+  const row = rows[0];
+  const host = row?.host?.replace(/^\[|\]$/g, "").toLowerCase();
+  const actual = { host, database: row?.database, username: row?.username, port: Number(row?.port) };
+  if (actual.host !== target.host || actual.database !== target.database
+    || actual.username !== target.username || actual.port !== target.port) {
+    throw new Error("Connected PostgreSQL identity does not match the declared disposable target.");
+  }
+  return actual;
+};
+
+const app = express();
+app.get("/api/__test/database-identity", async (_req, res) => {
+  try {
+    res.setHeader("Cache-Control", "no-store");
+    res.json({ marker: "crewon-disposable-preflight", identity: await identity() });
+  } catch {
+    res.status(503).json({ error: "Disposable database identity verification failed." });
+  }
+});
+const port = Number(process.env.CREWON_TEST_API_PORT || 8129);
+await identity();
+app.listen(port, "127.0.0.1", () => console.log(`isolation probe listening on 127.0.0.1:${port}`));
