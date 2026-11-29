@@ -19,6 +19,7 @@ import {
   ListFilter, Trash2, FileText, Receipt, Link2, CheckCircle, Send
 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
+import { JobProgressStrip } from "@/components/jobs/job-progress-strip";
 import { Link } from "wouter";
 
 import { Button } from "@/components/ui/button";
@@ -217,6 +218,7 @@ function JobEditDialog({
     query: { enabled: open && !!id, queryKey: ['/api/jobs', id] }
   });
 
+  const { data: progressInvoices = [] } = useListInvoices({ jobId: id });
   const updateJob = useUpdateJob();
   const deleteJob = useDeleteJob();
   const queryClient = useQueryClient();
@@ -270,6 +272,7 @@ function JobEditDialog({
           <div className="p-4 text-center">Loading...</div>
         ) : (
           <div className="space-y-6 pt-4">
+            <JobProgressStrip jobStatus={job.status} invoiceStatuses={progressInvoices.map(invoice => invoice.status)} />
             <form id={`job-edit-${id}`} onSubmit={handleUpdate} className="space-y-4">
               <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-2">
