@@ -1,17 +1,47 @@
 import assert from "node:assert/strict";
-import { test, after } from "node:test";
+import { test, before, after } from "node:test";
 import express from "express";
 import { eq, inArray } from "drizzle-orm";
-import { db, quotesTable, jobsTable, invoicesTable, pool } from "@workspace/db";
+import { db, quotesTable, jobsTable, invoicesTable, companiesTable, pool } from "@workspace/db";
 import { blankQuoteWorkflow } from "@workspace/api-zod";
 import { financialFields } from "../src/lib/quote-workflow";
 import { quoteSharingRouter, publicQuoteRouter } from "../src/routes/quote-acceptance";
 import quotesRouter from "../src/routes/quotes";
 import { adminOnly } from "../src/lib/adminAuth";
+import { assertVerifiedDisposableFixtureDatabase } from "./assert-disposable-fixture-db";
 
 const ids: number[] = [];
 const jobIds: number[] = [];
 const invoiceIds: number[] = [];
+let fictionalCompanyId: number | null = null;
+
+before(async () => {
+  await assertVerifiedDisposableFixtureDatabase();
+  const { rows } = await pool.query<{
+    companies: number;
+    contacts: number;
+    quotes: number;
+    jobs: number;
+    invoices: number;
+  }>(`
+    SELECT (SELECT count(*)::int FROM companies) AS companies,
+           (SELECT count(*)::int FROM contacts) AS contacts,
+           (SELECT count(*)::int FROM quotes) AS quotes,
+           (SELECT count(*)::int FROM jobs) AS jobs,
+           (SELECT count(*)::int FROM invoices) AS invoices
+  `);
+  if (rows.length !== 1 || Object.values(rows[0]).some((count) => count !== 0)) {
+    throw new Error("The verified disposable database must start without company or workflow fixtures.");
+  }
+  const [company] = await db.insert(companiesTable).values({
+    name: "CREWON Fictional Fixture Company",
+    phone: "07000000000",
+    email: "fictional-crew@test.invalid",
+    timezone: "Europe/London",
+  }).returning({ id: companiesTable.id });
+  fictionalCompanyId = company.id;
+});
+
 const fixture = express();
 fixture.use(express.json());
 fixture.use("/api", publicQuoteRouter);
@@ -23,13 +53,22 @@ protectedApp.use("/api", adminOnly, quoteSharingRouter);
 const actual = protectedApp.listen(0);
 const origin = () => `http://127.0.0.1:${(server.address() as { port: number }).port}/api`;
 after(async () => {
-  // Conversion creates linked records, which must be removed before fixture quotes.
-  if (invoiceIds.length) await db.delete(invoicesTable).where(inArray(invoicesTable.id, invoiceIds));
-  if (jobIds.length) await db.delete(jobsTable).where(inArray(jobsTable.id, jobIds));
-  if (ids.length) await db.delete(quotesTable).where(inArray(quotesTable.id, ids));
-  server.close(); actual.close(); await pool.end();
+  try {
+    if (fictionalCompanyId !== null) {
+      // Conversion creates linked records, which must be removed before quotes and company.
+      if (invoiceIds.length) await db.delete(invoicesTable).where(inArray(invoicesTable.id, invoiceIds));
+      if (jobIds.length) await db.delete(jobsTable).where(inArray(jobsTable.id, jobIds));
+      if (ids.length) await db.delete(quotesTable).where(inArray(quotesTable.id, ids));
+      await db.delete(companiesTable).where(eq(companiesTable.id, fictionalCompanyId));
+    }
+  } finally {
+    server.close();
+    actual.close();
+    await pool.end();
+  }
 });
 async function create() {
+  assert.ok(fictionalCompanyId !== null, "The verified fictional company fixture must exist.");
   const w = blankQuoteWorkflow();
   Object.assign(w, { customerName: "Test customer", customerPhone: "07000000000", siteAddress: "Test site", scope: "Install test fitting",
     paymentTerms: "Balance on completion", validUntil: "2099-12-31" });
@@ -38,7 +77,7 @@ async function create() {
   w.deposit = { mode: "percentage", value: 25 };
   const [q] = await db.insert(quotesTable).values({
     title: "Acceptance integration fixture", status: "reviewed", workflow: w, ...financialFields(w),
-    companySnapshot: { id: 1, name: "Test trades", phone: "", timezone: "Europe/London",
+    companySnapshot: { id: fictionalCompanyId, name: "CREWON Fictional Fixture Company", phone: "07000000000", timezone: "Europe/London",
       createdAt: new Date().toISOString(), email: "test@example.invalid", privateKey: "NEVER EXPOSE" },
   }).returning();
   ids.push(q.id);
@@ -70,6 +109,9 @@ test("Public quote responses preserve privacy, status, locking and revision safe
     assert.ok(!serialized.includes(sensitive), sensitive);
   }
   assert.equal(page.body.total, 24);
+  assert.equal(page.body.subtotal, 20);
+  assert.equal(page.body.vatPercent, 20);
+  assert.equal(page.body.vatAmount, 4);
   assert.equal(page.body.depositAmount, 6);
   assert.equal(page.body.balance, 18);
   assert.equal((await request(`/public/quotes/${token}`, "POST", { action: "accept", revision: 1 })).status, 409);
@@ -131,6 +173,11 @@ test("Customer-approved quote becomes one job and one invoice with original tota
   const publicPage = await request(`/public/quotes/${token}`);
   assert.equal(publicPage.status, 200);
   assert.equal(publicPage.body.total, 24);
+  assert.equal(publicPage.body.subtotal, 20);
+  assert.equal(publicPage.body.vatPercent, 20);
+  assert.equal(publicPage.body.vatAmount, 4);
+  assert.equal(publicPage.body.depositAmount, 6);
+  assert.equal(publicPage.body.balance, 18);
 
   const response = await request(`/public/quotes/${token}`, "POST", {
     action: "accept", revision: publicPage.body.revision,
@@ -162,6 +209,14 @@ test("Customer-approved quote becomes one job and one invoice with original tota
   assert.equal(invoiceRetry.status, 200);
   assert.equal(invoiceRetry.body.id, invoice.body.id);
   assert.equal(invoiceRetry.body.invoiceNumber, invoice.body.invoiceNumber);
+
+  const storedInvoices = await db.select().from(invoicesTable).where(eq(invoicesTable.quoteId, quote.id));
+  assert.equal(storedInvoices.length, 1, "Retrying invoice conversion must not create a second invoice.");
+  assert.equal(Number(storedInvoices[0].subtotal), 20);
+  assert.equal(Number(storedInvoices[0].vatAmount), 4);
+  assert.equal(Number(storedInvoices[0].total), 24);
+  const storedJobs = await db.select().from(jobsTable).where(eq(jobsTable.id, job.body.id));
+  assert.equal(storedJobs.length, 1, "Retrying job conversion must not create a second job.");
 
   const [stored] = await db.select().from(quotesTable).where(eq(quotesTable.id, quote.id));
   assert.equal(stored.jobId, job.body.id);
