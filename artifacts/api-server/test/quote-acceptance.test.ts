@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { test, after } from "node:test";
+import { test, after, before } from "node:test";
 import express from "express";
 import { eq, inArray } from "drizzle-orm";
-import { db, quotesTable, jobsTable, invoicesTable, pool } from "@workspace/db";
+import { db, quotesTable, jobsTable, invoicesTable, companiesTable, pool } from "@workspace/db";
+import { assertVerifiedDisposableFixtureDatabase } from "./assert-disposable-fixture-db";
 import { blankQuoteWorkflow } from "@workspace/api-zod";
 import { financialFields } from "../src/lib/quote-workflow";
 import { quoteSharingRouter, publicQuoteRouter } from "../src/routes/quote-acceptance";
@@ -12,6 +13,24 @@ import { adminOnly } from "../src/lib/adminAuth";
 const ids: number[] = [];
 const jobIds: number[] = [];
 const invoiceIds: number[] = [];
+let fictionalCompanyId: number | null = null;
+
+// This suite intentionally performs database writes. Never create fixtures
+// unless the connection has been positively identified as disposable.
+before(async () => {
+  await assertVerifiedDisposableFixtureDatabase();
+  const existingCompanies = await db.select({ id: companiesTable.id }).from(companiesTable).limit(2);
+  if (existingCompanies.length !== 0) {
+    throw new Error("The disposable test database must start with zero companies; refusing to modify existing records.");
+  }
+  const [created] = await db.insert(companiesTable).values({
+    name: "CREWON Fictional Fixture Company",
+    phone: "07000000000",
+    email: "fictional-crew@test.invalid",
+    timezone: "Europe/London",
+  }).returning({ id: companiesTable.id });
+  fictionalCompanyId = created.id;
+});
 const fixture = express();
 fixture.use(express.json());
 fixture.use("/api", publicQuoteRouter);
@@ -23,13 +42,21 @@ protectedApp.use("/api", adminOnly, quoteSharingRouter);
 const actual = protectedApp.listen(0);
 const origin = () => `http://127.0.0.1:${(server.address() as { port: number }).port}/api`;
 after(async () => {
-  // Conversion creates linked records, which must be removed before fixture quotes.
-  if (invoiceIds.length) await db.delete(invoicesTable).where(inArray(invoicesTable.id, invoiceIds));
-  if (jobIds.length) await db.delete(jobsTable).where(inArray(jobsTable.id, jobIds));
-  if (ids.length) await db.delete(quotesTable).where(inArray(quotesTable.id, ids));
-  server.close(); actual.close(); await pool.end();
+  try {
+    // The fixture company can only exist if disposable identity was checked.
+    if (fictionalCompanyId !== null) {
+      // Conversion creates linked records; delete them before their parents.
+      if (invoiceIds.length) await db.delete(invoicesTable).where(inArray(invoicesTable.id, invoiceIds));
+      if (jobIds.length) await db.delete(jobsTable).where(inArray(jobsTable.id, jobIds));
+      if (ids.length) await db.delete(quotesTable).where(inArray(quotesTable.id, ids));
+      await db.delete(companiesTable).where(eq(companiesTable.id, fictionalCompanyId));
+    }
+  } finally {
+    server.close(); actual.close(); await pool.end();
+  }
 });
 async function create() {
+  assert.ok(fictionalCompanyId !== null, "Disposable company fixture is required");
   const w = blankQuoteWorkflow();
   Object.assign(w, { customerName: "Test customer", customerPhone: "07000000000", siteAddress: "Test site", scope: "Install test fitting",
     paymentTerms: "Balance on completion", validUntil: "2099-12-31" });
@@ -38,7 +65,7 @@ async function create() {
   w.deposit = { mode: "percentage", value: 25 };
   const [q] = await db.insert(quotesTable).values({
     title: "Acceptance integration fixture", status: "reviewed", workflow: w, ...financialFields(w),
-    companySnapshot: { id: 1, name: "Test trades", phone: "", timezone: "Europe/London",
+    companySnapshot: { id: fictionalCompanyId, name: "CREWON Fictional Fixture Company", phone: "", timezone: "Europe/London",
       createdAt: new Date().toISOString(), email: "test@example.invalid", privateKey: "NEVER EXPOSE" },
   }).returning();
   ids.push(q.id);
