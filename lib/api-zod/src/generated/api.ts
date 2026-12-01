@@ -31,7 +31,7 @@ export const GetPublicQuoteResponse = zod.object({
   "id": zod.number(),
   "title": zod.string(),
   "revision": zod.number(),
-  "status": zod.enum(['reviewed', 'accepted', 'changes_requested']),
+  "status": zod.enum(['reviewed', 'accepted', 'declined', 'changes_requested']),
   "customerName": zod.string(),
   "siteAddress": zod.string(),
   "scope": zod.string(),
@@ -42,6 +42,8 @@ export const GetPublicQuoteResponse = zod.object({
   "vatNumber": zod.string(),
   "expired": zod.boolean(),
   "changeRequest": zod.string().nullable(),
+  "respondedAt": zod.coerce.date().nullable(),
+  "responseReason": zod.string().nullable(),
   "subtotal": zod.number(),
   "vatPercent": zod.number(),
   "vatAmount": zod.number(),
@@ -83,7 +85,7 @@ export const respondToPublicQuoteBodyMessageMax = 5000;
 
 
 export const RespondToPublicQuoteBody = zod.object({
-  "action": zod.enum(['accept', 'request_changes']),
+  "action": zod.enum(['accept', 'decline', 'request_changes']),
   "revision": zod.number(),
   "message": zod.string().max(respondToPublicQuoteBodyMessageMax).optional()
 })
@@ -92,7 +94,7 @@ export const RespondToPublicQuoteResponse = zod.object({
   "id": zod.number(),
   "title": zod.string(),
   "revision": zod.number(),
-  "status": zod.enum(['reviewed', 'accepted', 'changes_requested']),
+  "status": zod.enum(['reviewed', 'accepted', 'declined', 'changes_requested']),
   "customerName": zod.string(),
   "siteAddress": zod.string(),
   "scope": zod.string(),
@@ -103,6 +105,8 @@ export const RespondToPublicQuoteResponse = zod.object({
   "vatNumber": zod.string(),
   "expired": zod.boolean(),
   "changeRequest": zod.string().nullable(),
+  "respondedAt": zod.coerce.date().nullable(),
+  "responseReason": zod.string().nullable(),
   "subtotal": zod.number(),
   "vatPercent": zod.number(),
   "vatAmount": zod.number(),
@@ -129,6 +133,151 @@ export const RespondToPublicQuoteResponse = zod.object({
   "total": zod.number()
 }))
 }))
+})
+
+
+/**
+ * @summary Retry a quote decision notification only when delivery is confirmed failed
+ */
+export const RetryQuoteResponseNotificationParams = zod.object({
+  "id": zod.coerce.number()
+})
+
+export const retryQuoteResponseNotificationResponseWorkflowOneCustomerNameMax = 300;
+
+export const retryQuoteResponseNotificationResponseWorkflowOneCustomerEmailMax = 300;
+
+export const retryQuoteResponseNotificationResponseWorkflowOneCustomerPhoneMax = 100;
+
+export const retryQuoteResponseNotificationResponseWorkflowOneBillingAddressMax = 2000;
+
+export const retryQuoteResponseNotificationResponseWorkflowOneSiteAddressMax = 2000;
+
+export const retryQuoteResponseNotificationResponseWorkflowOneScopeMax = 20000;
+
+export const retryQuoteResponseNotificationResponseWorkflowOneAssumptionsMax = 10000;
+
+export const retryQuoteResponseNotificationResponseWorkflowOneExclusionsMax = 10000;
+
+export const retryQuoteResponseNotificationResponseWorkflowOnePaymentTermsMax = 10000;
+
+export const retryQuoteResponseNotificationResponseWorkflowOneVatPercentMin = 0;
+export const retryQuoteResponseNotificationResponseWorkflowOneVatPercentMax = 100;
+
+export const retryQuoteResponseNotificationResponseWorkflowOneDepositValueMin = 0;
+
+export const retryQuoteResponseNotificationResponseWorkflowOneSectionsItemTitleMax = 300;
+
+export const retryQuoteResponseNotificationResponseWorkflowOneSectionsItemItemsItemDescriptionMax = 2000;
+
+export const retryQuoteResponseNotificationResponseWorkflowOneSectionsItemItemsItemQuantityMin = 0;
+export const retryQuoteResponseNotificationResponseWorkflowOneSectionsItemItemsItemQuantityMax = 1000000;
+
+export const retryQuoteResponseNotificationResponseWorkflowOneSectionsItemItemsItemUnitMax = 100;
+
+export const retryQuoteResponseNotificationResponseWorkflowOneSectionsItemItemsItemCostPriceMin = 0;
+export const retryQuoteResponseNotificationResponseWorkflowOneSectionsItemItemsItemCostPriceMax = 10000000;
+
+export const retryQuoteResponseNotificationResponseWorkflowOneSectionsItemItemsItemSellPriceMin = 0;
+export const retryQuoteResponseNotificationResponseWorkflowOneSectionsItemItemsItemSellPriceMax = 10000000;
+
+export const retryQuoteResponseNotificationResponseWorkflowOneSectionsItemItemsMax = 500;
+
+export const retryQuoteResponseNotificationResponseWorkflowOneSectionsMax = 100;
+
+
+
+export const RetryQuoteResponseNotificationResponse = zod.object({
+  "contactId": zod.number().nullish(),
+  "callId": zod.number().nullish(),
+  "status": zod.enum(['draft', 'reviewed', 'accepted', 'declined', 'changes_requested']).optional(),
+  "sharedAt": zod.string().nullish(),
+  "respondedAt": zod.string().nullish(),
+  "changeRequest": zod.string().nullish(),
+  "responseAction": zod.string().nullish(),
+  "responseReason": zod.string().nullish(),
+  "responseRevision": zod.number().nullish(),
+  "responseHistory": zod.array(zod.record(zod.string(), zod.unknown())).optional(),
+  "responseNotificationStatus": zod.string().optional(),
+  "responseNotificationError": zod.string().nullish(),
+  "responseNotificationRecipient": zod.string().nullish(),
+  "responseNotificationSentAt": zod.coerce.date().nullish(),
+  "revision": zod.number().optional(),
+  "reviewedAt": zod.string().nullish(),
+  "acceptedAt": zod.string().nullish(),
+  "workflow": zod.union([zod.object({
+  "customerName": zod.string().max(retryQuoteResponseNotificationResponseWorkflowOneCustomerNameMax),
+  "customerEmail": zod.string().max(retryQuoteResponseNotificationResponseWorkflowOneCustomerEmailMax),
+  "customerPhone": zod.string().max(retryQuoteResponseNotificationResponseWorkflowOneCustomerPhoneMax),
+  "billingAddress": zod.string().max(retryQuoteResponseNotificationResponseWorkflowOneBillingAddressMax),
+  "siteAddress": zod.string().max(retryQuoteResponseNotificationResponseWorkflowOneSiteAddressMax),
+  "scope": zod.string().max(retryQuoteResponseNotificationResponseWorkflowOneScopeMax),
+  "assumptions": zod.string().max(retryQuoteResponseNotificationResponseWorkflowOneAssumptionsMax),
+  "exclusions": zod.string().max(retryQuoteResponseNotificationResponseWorkflowOneExclusionsMax),
+  "paymentTerms": zod.string().max(retryQuoteResponseNotificationResponseWorkflowOnePaymentTermsMax),
+  "validUntil": zod.string(),
+  "vatRegistered": zod.boolean(),
+  "vatNumber": zod.string(),
+  "vatPercent": zod.number().min(retryQuoteResponseNotificationResponseWorkflowOneVatPercentMin).max(retryQuoteResponseNotificationResponseWorkflowOneVatPercentMax),
+  "deposit": zod.object({
+  "mode": zod.enum(['none', 'materials', 'fixed', 'percentage']),
+  "value": zod.number().min(retryQuoteResponseNotificationResponseWorkflowOneDepositValueMin)
+}),
+  "sections": zod.array(zod.object({
+  "id": zod.string(),
+  "title": zod.string().max(retryQuoteResponseNotificationResponseWorkflowOneSectionsItemTitleMax),
+  "items": zod.array(zod.object({
+  "id": zod.string(),
+  "type": zod.enum(['materials', 'labour', 'subcontractor', 'plant', 'other']),
+  "description": zod.string().max(retryQuoteResponseNotificationResponseWorkflowOneSectionsItemItemsItemDescriptionMax),
+  "quantity": zod.number().min(retryQuoteResponseNotificationResponseWorkflowOneSectionsItemItemsItemQuantityMin).max(retryQuoteResponseNotificationResponseWorkflowOneSectionsItemItemsItemQuantityMax),
+  "unit": zod.string().max(retryQuoteResponseNotificationResponseWorkflowOneSectionsItemItemsItemUnitMax),
+  "costPrice": zod.number().min(retryQuoteResponseNotificationResponseWorkflowOneSectionsItemItemsItemCostPriceMin).max(retryQuoteResponseNotificationResponseWorkflowOneSectionsItemItemsItemCostPriceMax),
+  "sellPrice": zod.number().min(retryQuoteResponseNotificationResponseWorkflowOneSectionsItemItemsItemSellPriceMin).max(retryQuoteResponseNotificationResponseWorkflowOneSectionsItemItemsItemSellPriceMax),
+  "source": zod.string().optional(),
+  "sourceUrl": zod.string().optional(),
+  "pricedAt": zod.string().optional(),
+  "priceVerified": zod.boolean().optional()
+})).max(retryQuoteResponseNotificationResponseWorkflowOneSectionsItemItemsMax)
+})).max(retryQuoteResponseNotificationResponseWorkflowOneSectionsMax)
+}),zod.null()]).optional(),
+  "companySnapshot": zod.union([zod.object({
+  "id": zod.number(),
+  "name": zod.string(),
+  "phone": zod.string(),
+  "email": zod.string().nullish(),
+  "website": zod.string().nullish(),
+  "address": zod.string().nullish(),
+  "timezone": zod.string(),
+  "logoUrl": zod.string().nullish(),
+  "quoteTemplate": zod.enum(['classic', 'modern', 'minimal']).optional(),
+  "quoteAccentColor": zod.string().optional(),
+  "quoteTagline": zod.string().nullish(),
+  "paymentTerms": zod.string().nullish(),
+  "quoteFooterText": zod.string().nullish(),
+  "emailAutoSend": zod.boolean().optional(),
+  "createdAt": zod.coerce.date()
+}),zod.null()]).optional(),
+  "id": zod.number(),
+  "title": zod.string(),
+  "materials": zod.array(zod.object({
+  "type": zod.string().optional(),
+  "name": zod.string(),
+  "quantity": zod.number(),
+  "unit": zod.string(),
+  "unitPrice": zod.number().nullish(),
+  "source": zod.string().nullish(),
+  "sourceUrl": zod.string().nullish(),
+  "total": zod.number().nullish()
+})),
+  "grandTotal": zod.number(),
+  "jobId": zod.number().nullish(),
+  "marginPercent": zod.number().nullish(),
+  "vatPercent": zod.number().nullish(),
+  "marginAmount": zod.number().nullish(),
+  "vatAmount": zod.number().nullish(),
+  "totalIncVat": zod.number().nullish(),
+  "createdAt": zod.coerce.date()
 })
 
 
@@ -1139,10 +1288,18 @@ export const duplicateQuoteResponseWorkflowOneSectionsMax = 100;
 export const DuplicateQuoteResponse = zod.object({
   "contactId": zod.number().nullish(),
   "callId": zod.number().nullish(),
-  "status": zod.enum(['draft', 'reviewed', 'accepted', 'changes_requested']).optional(),
+  "status": zod.enum(['draft', 'reviewed', 'accepted', 'declined', 'changes_requested']).optional(),
   "sharedAt": zod.string().nullish(),
   "respondedAt": zod.string().nullish(),
   "changeRequest": zod.string().nullish(),
+  "responseAction": zod.string().nullish(),
+  "responseReason": zod.string().nullish(),
+  "responseRevision": zod.number().nullish(),
+  "responseHistory": zod.array(zod.record(zod.string(), zod.unknown())).optional(),
+  "responseNotificationStatus": zod.string().optional(),
+  "responseNotificationError": zod.string().nullish(),
+  "responseNotificationRecipient": zod.string().nullish(),
+  "responseNotificationSentAt": zod.coerce.date().nullish(),
   "revision": zod.number().optional(),
   "reviewedAt": zod.string().nullish(),
   "acceptedAt": zod.string().nullish(),
@@ -1338,10 +1495,18 @@ export const listQuotesResponseWorkflowOneSectionsMax = 100;
 export const ListQuotesResponseItem = zod.object({
   "contactId": zod.number().nullish(),
   "callId": zod.number().nullish(),
-  "status": zod.enum(['draft', 'reviewed', 'accepted', 'changes_requested']).optional(),
+  "status": zod.enum(['draft', 'reviewed', 'accepted', 'declined', 'changes_requested']).optional(),
   "sharedAt": zod.string().nullish(),
   "respondedAt": zod.string().nullish(),
   "changeRequest": zod.string().nullish(),
+  "responseAction": zod.string().nullish(),
+  "responseReason": zod.string().nullish(),
+  "responseRevision": zod.number().nullish(),
+  "responseHistory": zod.array(zod.record(zod.string(), zod.unknown())).optional(),
+  "responseNotificationStatus": zod.string().optional(),
+  "responseNotificationError": zod.string().nullish(),
+  "responseNotificationRecipient": zod.string().nullish(),
+  "responseNotificationSentAt": zod.coerce.date().nullish(),
   "revision": zod.number().optional(),
   "reviewedAt": zod.string().nullish(),
   "acceptedAt": zod.string().nullish(),
@@ -1576,10 +1741,18 @@ export const createQuoteResponseWorkflowOneSectionsMax = 100;
 export const CreateQuoteResponse = zod.object({
   "contactId": zod.number().nullish(),
   "callId": zod.number().nullish(),
-  "status": zod.enum(['draft', 'reviewed', 'accepted', 'changes_requested']).optional(),
+  "status": zod.enum(['draft', 'reviewed', 'accepted', 'declined', 'changes_requested']).optional(),
   "sharedAt": zod.string().nullish(),
   "respondedAt": zod.string().nullish(),
   "changeRequest": zod.string().nullish(),
+  "responseAction": zod.string().nullish(),
+  "responseReason": zod.string().nullish(),
+  "responseRevision": zod.number().nullish(),
+  "responseHistory": zod.array(zod.record(zod.string(), zod.unknown())).optional(),
+  "responseNotificationStatus": zod.string().optional(),
+  "responseNotificationError": zod.string().nullish(),
+  "responseNotificationRecipient": zod.string().nullish(),
+  "responseNotificationSentAt": zod.coerce.date().nullish(),
   "revision": zod.number().optional(),
   "reviewedAt": zod.string().nullish(),
   "acceptedAt": zod.string().nullish(),
@@ -1713,10 +1886,18 @@ export const getQuoteResponseWorkflowOneSectionsMax = 100;
 export const GetQuoteResponse = zod.object({
   "contactId": zod.number().nullish(),
   "callId": zod.number().nullish(),
-  "status": zod.enum(['draft', 'reviewed', 'accepted', 'changes_requested']).optional(),
+  "status": zod.enum(['draft', 'reviewed', 'accepted', 'declined', 'changes_requested']).optional(),
   "sharedAt": zod.string().nullish(),
   "respondedAt": zod.string().nullish(),
   "changeRequest": zod.string().nullish(),
+  "responseAction": zod.string().nullish(),
+  "responseReason": zod.string().nullish(),
+  "responseRevision": zod.number().nullish(),
+  "responseHistory": zod.array(zod.record(zod.string(), zod.unknown())).optional(),
+  "responseNotificationStatus": zod.string().optional(),
+  "responseNotificationError": zod.string().nullish(),
+  "responseNotificationRecipient": zod.string().nullish(),
+  "responseNotificationSentAt": zod.coerce.date().nullish(),
   "revision": zod.number().optional(),
   "reviewedAt": zod.string().nullish(),
   "acceptedAt": zod.string().nullish(),
@@ -1955,10 +2136,18 @@ export const updateQuoteResponseWorkflowOneSectionsMax = 100;
 export const UpdateQuoteResponse = zod.object({
   "contactId": zod.number().nullish(),
   "callId": zod.number().nullish(),
-  "status": zod.enum(['draft', 'reviewed', 'accepted', 'changes_requested']).optional(),
+  "status": zod.enum(['draft', 'reviewed', 'accepted', 'declined', 'changes_requested']).optional(),
   "sharedAt": zod.string().nullish(),
   "respondedAt": zod.string().nullish(),
   "changeRequest": zod.string().nullish(),
+  "responseAction": zod.string().nullish(),
+  "responseReason": zod.string().nullish(),
+  "responseRevision": zod.number().nullish(),
+  "responseHistory": zod.array(zod.record(zod.string(), zod.unknown())).optional(),
+  "responseNotificationStatus": zod.string().optional(),
+  "responseNotificationError": zod.string().nullish(),
+  "responseNotificationRecipient": zod.string().nullish(),
+  "responseNotificationSentAt": zod.coerce.date().nullish(),
   "revision": zod.number().optional(),
   "reviewedAt": zod.string().nullish(),
   "acceptedAt": zod.string().nullish(),

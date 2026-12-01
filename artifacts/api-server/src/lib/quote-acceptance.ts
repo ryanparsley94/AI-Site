@@ -21,6 +21,8 @@ export function publicQuote(q: QuoteRow) {
   const c = (q.companySnapshot ?? {}) as Record<string, unknown>;
   return GetPublicQuoteResponse.parse({
     id: q.id, title: q.title, revision: q.revision, status: q.status,
+    respondedAt: q.respondedAt?.toISOString() ?? null,
+    responseReason: q.responseReason ?? null,
     customerName: w.customerName, siteAddress: w.siteAddress, scope: w.scope,
     assumptions: w.assumptions, exclusions: w.exclusions, paymentTerms: w.paymentTerms,
     validUntil: w.validUntil, vatNumber: w.vatRegistered ? w.vatNumber : "",

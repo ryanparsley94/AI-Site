@@ -75,7 +75,7 @@ paths:
               type: object
               required: [action, revision]
               properties:
-                action: { type: string, enum: [accept, request_changes] }
+                action: { type: string, enum: [accept, decline, request_changes] }
                 revision: { type: integer }
                 message: { type: string, maxLength: 5000 }
       responses:
@@ -87,6 +87,21 @@ paths:
         "400": { description: Invalid response }
         "404": { description: Invalid or revoked link }
         "409": { description: "Expired, changed or already responded" }
+  /quotes/{id}/response-notification/retry:
+    post:
+      operationId: retryQuoteResponseNotification
+      tags: [quotes]
+      summary: Retry a quote decision notification only when delivery is confirmed failed
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer } }
+      responses:
+        "200":
+          description: Updated quote notification status
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Quote" }
+        "409": { description: Notification is already sent or delivery is uncertain }
+        "404": { description: Quote not found }
   /invoices/{id}/send:
     post:
       operationId: sendInvoice
@@ -2503,10 +2518,22 @@ components:
       properties:
         contactId: { type: ["integer", "null"] }
         callId: { type: ["integer", "null"] }
-        status: { type: string, enum: [draft, reviewed, accepted, changes_requested] }
+        status: { type: string, enum: [draft, reviewed, accepted, declined, changes_requested] }
         sharedAt: { type: ["string", "null"] }
         respondedAt: { type: ["string", "null"] }
         changeRequest: { type: ["string", "null"] }
+        responseAction: { type: ["string", "null"] }
+        responseReason: { type: ["string", "null"] }
+        responseRevision: { type: ["integer", "null"] }
+        responseHistory:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        responseNotificationStatus: { type: string }
+        responseNotificationError: { type: ["string", "null"] }
+        responseNotificationRecipient: { type: ["string", "null"] }
+        responseNotificationSentAt: { type: ["string", "null"], format: date-time }
         revision: { type: integer }
         reviewedAt: { type: ["string", "null"] }
         acceptedAt: { type: ["string", "null"] }
@@ -2546,12 +2573,12 @@ components:
 
     PublicQuote:
       type: object
-      required: [id, title, revision, status, customerName, siteAddress, scope, assumptions, exclusions, paymentTerms, validUntil, vatNumber, sections, subtotal, vatPercent, vatAmount, total, depositAmount, balance, company, expired, changeRequest]
+      required: [id, title, revision, status, customerName, siteAddress, scope, assumptions, exclusions, paymentTerms, validUntil, vatNumber, sections, subtotal, vatPercent, vatAmount, total, depositAmount, balance, company, expired, changeRequest, respondedAt, responseReason]
       properties:
         id: { type: integer }
         title: { type: string }
         revision: { type: integer }
-        status: { type: string, enum: [reviewed, accepted, changes_requested] }
+        status: { type: string, enum: [reviewed, accepted, declined, changes_requested] }
         customerName: { type: string }
         siteAddress: { type: string }
         scope: { type: string }
@@ -2562,6 +2589,8 @@ components:
         vatNumber: { type: string }
         expired: { type: boolean }
         changeRequest: { type: ["string", "null"] }
+        respondedAt: { type: ["string", "null"], format: date-time }
+        responseReason: { type: ["string", "null"] }
         subtotal: { type: number }
         vatPercent: { type: number }
         vatAmount: { type: number }

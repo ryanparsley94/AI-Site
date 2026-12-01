@@ -17,6 +17,9 @@ let fictionalCompanyId: number | null = null;
 
 before(async () => {
   await assertVerifiedDisposableFixtureDatabase();
+  // These integration tests must never send to an external inbox.
+  delete process.env.RESEND_API_KEY;
+  delete process.env.RESEND_FROM_EMAIL;
   const { rows } = await pool.query<{
     companies: number;
     contacts: number;
@@ -222,4 +225,42 @@ test("Customer-approved quote becomes one job and one invoice with original tota
   assert.equal(stored.jobId, job.body.id);
   assert.equal(stored.status, "accepted");
   assert.equal(Number(stored.totalIncVat), 24);
+});
+
+test("Declines record one immutable decision, keep GET read-only, and expose failed email retry state", async () => {
+  assert.ok(fictionalCompanyId !== null);
+  await db.update(companiesTable).set({ email: null }).where(eq(companiesTable.id, fictionalCompanyId));
+  const quote = await create();
+  const token = await share(quote.id);
+  const page = await request(`/public/quotes/${token}`);
+  assert.equal(page.body.status, "reviewed");
+  assert.equal(page.body.respondedAt, null);
+  const [before] = await db.select().from(quotesTable).where(eq(quotesTable.id, quote.id));
+  assert.equal(before.status, "reviewed", "A public GET must never record a decision.");
+
+  const submitted = await request(`/public/quotes/${token}`, "POST", {
+    action: "decline", revision: page.body.revision, message: "The timing does not work.",
+  });
+  assert.equal(submitted.status, 200);
+  assert.equal(submitted.body.status, "declined");
+  assert.equal(submitted.body.responseReason, "The timing does not work.");
+  assert.ok(submitted.body.respondedAt);
+  assert.equal(submitted.body.total, 24);
+  assert.equal(submitted.body.id, quote.id);
+
+  const retryPost = await request(`/public/quotes/${token}`, "POST", {
+    action: "decline", revision: page.body.revision, message: "A changed retry reason is ignored.",
+  });
+  assert.equal(retryPost.status, 200);
+  const [stored] = await db.select().from(quotesTable).where(eq(quotesTable.id, quote.id));
+  assert.equal(stored.status, "declined");
+  assert.equal((stored.responseHistory as unknown[]).length, 1);
+  assert.equal(stored.responseReason, "The timing does not work.");
+  assert.equal(stored.responseNotificationStatus, "failed");
+  assert.match(stored.responseNotificationError ?? "", /email is not configured/i);
+
+  const retry = await request(`/quotes/${quote.id}/response-notification/retry`, "POST");
+  assert.equal(retry.status, 200);
+  assert.equal(retry.body.responseNotificationStatus, "failed");
+  assert.equal((retry.body.responseHistory as unknown[]).length, 1);
 });

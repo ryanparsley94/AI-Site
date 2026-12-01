@@ -13,7 +13,15 @@ const MIGRATIONS = [
     ADD COLUMN IF NOT EXISTS acceptance_token_hash text,
     ADD COLUMN IF NOT EXISTS shared_at timestamptz,
     ADD COLUMN IF NOT EXISTS responded_at timestamptz,
-    ADD COLUMN IF NOT EXISTS change_request text`,
+    ADD COLUMN IF NOT EXISTS change_request text,
+    ADD COLUMN IF NOT EXISTS response_action text,
+    ADD COLUMN IF NOT EXISTS response_reason text,
+    ADD COLUMN IF NOT EXISTS response_revision integer,
+    ADD COLUMN IF NOT EXISTS response_history jsonb NOT NULL DEFAULT '[]'::jsonb,
+    ADD COLUMN IF NOT EXISTS response_notification_status text NOT NULL DEFAULT 'not_sent',
+    ADD COLUMN IF NOT EXISTS response_notification_error text,
+    ADD COLUMN IF NOT EXISTS response_notification_recipient text,
+    ADD COLUMN IF NOT EXISTS response_notification_sent_at timestamptz`,
   `CREATE UNIQUE INDEX IF NOT EXISTS quotes_acceptance_token_hash_unique ON quotes (acceptance_token_hash)`,
   // Additive quote workflow: existing prices, customer records and links are untouched.
   `ALTER TABLE quotes

@@ -324,8 +324,8 @@ router.patch("/quotes/:id", guarded(async (req, res): Promise<void> => {
   if (current.workflow && (contentChanged || rest.status !== undefined || moneyTouched) && revision !== current.revision) {
     throw new QuoteError("This quote changed in another session. Reload it before saving.", 409);
   }
-  if (current.status === "accepted" && (contentChanged || moneyTouched || (rest.status !== undefined && rest.status !== "accepted"))) {
-    throw new QuoteError("Accepted quotes are locked. Duplicate this quote for changes.", 409);
+  if (["accepted", "declined"].includes(current.status) && (contentChanged || moneyTouched || (rest.status !== undefined && rest.status !== current.status))) {
+    throw new QuoteError("Responded quotes are locked. Duplicate this quote for changes.", 409);
   }
   if (rest.status === "accepted" && (current.status !== "reviewed" || contentChanged || moneyTouched)) {
     if (current.status !== "accepted") throw new QuoteError("Save and review the quote before recording acceptance.");
@@ -347,7 +347,12 @@ router.patch("/quotes/:id", guarded(async (req, res): Promise<void> => {
      }).onConflictDoNothing();
    }
    if (contentChanged || moneyTouched || rest.status === "reviewed" || (rest.status !== undefined && rest.status !== current.status)) {
-     Object.assign(updateData, { acceptanceTokenHash: null, sharedAt: null, respondedAt: null, changeRequest: null });
+     Object.assign(updateData, {
+       acceptanceTokenHash: null, sharedAt: null, respondedAt: null, changeRequest: null,
+       responseAction: null, responseReason: null, responseRevision: null,
+       responseNotificationStatus: "not_sent", responseNotificationError: null,
+       responseNotificationRecipient: null, responseNotificationSentAt: null,
+     });
    }
   if (materials !== undefined) updateData.materials = materials;
   if (grandTotal !== undefined) updateData.grandTotal = String(grandTotal);
@@ -438,7 +443,7 @@ router.delete("/quotes/:id", guarded(async (req, res): Promise<void> => {
   if (!params.success) { res.status(400).json({ error: "Invalid id" }); return; }
   const [quote] = await db.select().from(quotesTable).where(eq(quotesTable.id, params.data.id));
   const linkedInvoices = await db.select({ id: invoicesTable.id }).from(invoicesTable).where(eq(invoicesTable.quoteId, params.data.id));
-  if (quote?.status === "accepted" || linkedInvoices.length) throw new QuoteError("Keep accepted or invoiced quotes for the audit trail. Duplicate them instead of deleting.", 409);
+  if (["accepted", "declined"].includes(quote?.status ?? "") || linkedInvoices.length) throw new QuoteError("Keep responded or invoiced quotes for the audit trail. Duplicate them instead of deleting.", 409);
   await db.delete(quotesTable).where(eq(quotesTable.id, params.data.id));
   res.status(204).end();
 }));

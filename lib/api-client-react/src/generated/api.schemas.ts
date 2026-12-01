@@ -18,7 +18,6 @@ export const VoiceCommandResultAction = {
   outstanding_invoices: 'outstanding_invoices',
   quote_draft: 'quote_draft',
 } as const;
-
 export type VoiceCommandResultQuoteDraftItem = {
   name: string;
   quantity: number;
@@ -733,8 +732,11 @@ export const QuoteStatus = {
   draft: 'draft',
   reviewed: 'reviewed',
   accepted: 'accepted',
+  declined: 'declined',
   changes_requested: 'changes_requested',
 } as const;
+
+export type QuoteResponseHistoryItem = { [key: string]: unknown };
 
 export type QuoteWorkflowDepositMode = typeof QuoteWorkflowDepositMode[keyof typeof QuoteWorkflowDepositMode];
 
@@ -843,6 +845,20 @@ export interface Quote {
   respondedAt?: string | null;
   /** @nullable */
   changeRequest?: string | null;
+  /** @nullable */
+  responseAction?: string | null;
+  /** @nullable */
+  responseReason?: string | null;
+  /** @nullable */
+  responseRevision?: number | null;
+  responseHistory?: QuoteResponseHistoryItem[];
+  responseNotificationStatus?: string;
+  /** @nullable */
+  responseNotificationError?: string | null;
+  /** @nullable */
+  responseNotificationRecipient?: string | null;
+  /** @nullable */
+  responseNotificationSentAt?: string | null;
   revision?: number;
   /** @nullable */
   reviewedAt?: string | null;
@@ -875,6 +891,7 @@ export type PublicQuoteStatus = typeof PublicQuoteStatus[keyof typeof PublicQuot
 export const PublicQuoteStatus = {
   reviewed: 'reviewed',
   accepted: 'accepted',
+  declined: 'declined',
   changes_requested: 'changes_requested',
 } as const;
 
@@ -925,6 +942,10 @@ export interface PublicQuote {
   expired: boolean;
   /** @nullable */
   changeRequest: string | null;
+  /** @nullable */
+  respondedAt: string | null;
+  /** @nullable */
+  responseReason: string | null;
   subtotal: number;
   vatPercent: number;
   vatAmount: number;
@@ -1371,6 +1392,26 @@ export type UpdateTaskResponse = Task;
 export type GenerateTasksResponse = Task[];
 
 export type MarketingDraftChannel = typeof MarketingDraftChannel[keyof typeof MarketingDraftChannel];
+
+
+export const MarketingDraftChannel = {
+  sms: 'sms',
+  email: 'email',
+} as const;
+
+export type MarketingDraftDeliveryStatus = typeof MarketingDraftDeliveryStatus[keyof typeof MarketingDraftDeliveryStatus];
+
+
+export const MarketingDraftDeliveryStatus = {
+  not_sent: 'not_sent',
+  sending: 'sending',
+  queued: 'queued',
+  sent: 'sent',
+  delivered: 'delivered',
+  failed: 'failed',
+  unknown: 'unknown',
+} as const;
+
 export type MarketingDraftType = typeof MarketingDraftType[keyof typeof MarketingDraftType];
 
 
@@ -1421,6 +1462,13 @@ export interface GenerateMarketingDraftsBody {
 export type GenerateMarketingDraftsResponse = MarketingDraft[];
 
 export type UpdateMarketingDraftBodyChannel = typeof UpdateMarketingDraftBodyChannel[keyof typeof UpdateMarketingDraftBodyChannel];
+
+
+export const UpdateMarketingDraftBodyChannel = {
+  sms: 'sms',
+  email: 'email',
+} as const;
+
 export interface UpdateMarketingDraftBody {
   /** @minLength 1 */
   editedMessage?: string;
@@ -1444,6 +1492,7 @@ export type RespondToPublicQuoteBodyAction = typeof RespondToPublicQuoteBodyActi
 
 export const RespondToPublicQuoteBodyAction = {
   accept: 'accept',
+  decline: 'decline',
   request_changes: 'request_changes',
 } as const;
 
@@ -1637,25 +1686,3 @@ export const ListMarketingDraftsStatus = {
   all: 'all',
 } as const;
 
-
-export const UpdateMarketingDraftBodyChannel = {
-  sms: 'sms',
-  email: 'email',
-} as const;
-
-export const MarketingDraftDeliveryStatus = {
-  not_sent: 'not_sent',
-  sending: 'sending',
-  queued: 'queued',
-  sent: 'sent',
-  delivered: 'delivered',
-  failed: 'failed',
-  unknown: 'unknown',
-} as const;
-
-export type MarketingDraftDeliveryStatus = typeof MarketingDraftDeliveryStatus[keyof typeof MarketingDraftDeliveryStatus];
-
-export const MarketingDraftChannel = {
-  sms: 'sms',
-  email: 'email',
-} as const;

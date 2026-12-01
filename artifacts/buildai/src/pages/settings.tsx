@@ -461,6 +461,7 @@ export default function Settings() {
                   <div className="space-y-2">
                     <Label htmlFor="email">Public Email</Label>
                     <Input id="email" name="email" type="email" value={formData.email} onChange={handleChange} />
+                    <p className="text-xs text-muted-foreground">Customer quote decisions are emailed to this company address. Set it to the owner or quote-notification inbox.</p>
                   </div>
 
                   <div className="space-y-2">

@@ -20,7 +20,7 @@ async function loadLogo(url?: string | null): Promise<{ data: string; w: number;
 }
 
 export async function downloadQuotePdf(o: {
-  id?: number; title: string; createdAt?: string; workflow: QuoteWorkflow; calc: Calc; company?: Company | null; draft: boolean;
+  id?: number; title: string; createdAt?: string; workflow: QuoteWorkflow; calc: Calc; company?: Company | null; draft: boolean; responseUrl?: string;
 }) {
   const { default: jsPDF } = await import("jspdf");
   const { default: autoTable } = await import("jspdf-autotable");
@@ -109,6 +109,12 @@ export async function downloadQuotePdf(o: {
   para("Exclusions", w.exclusions);
   para("Payment terms", w.paymentTerms);
   if (company?.quoteFooterText) para("Notes", company.quoteFooterText);
+  if (o.responseUrl) {
+    ensure(12);
+    doc.setFont("helvetica", "bold"); doc.setFontSize(9); doc.setTextColor(aR, aG, aB);
+    doc.textWithLink("Accept or decline this quote online", mX, y, { url: o.responseUrl });
+    y += 7;
+  }
 
   const pages = doc.getNumberOfPages();
   for (let p = 1; p <= pages; p++) {

@@ -339,6 +339,77 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
       return useMutation(getRespondToPublicQuoteMutationOptions(options));
     }
 
+export const getRetryQuoteResponseNotificationUrl = (id: number,) => {
+
+
+
+
+  return `/api/quotes/${id}/response-notification/retry`
+}
+
+/**
+ * @summary Retry a quote decision notification only when delivery is confirmed failed
+ */
+export const retryQuoteResponseNotification = async (id: number, options?: Parameters<typeof customFetch>[1]): Promise<Quote> => {
+
+  return customFetch<Quote>(getRetryQuoteResponseNotificationUrl(id),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getRetryQuoteResponseNotificationMutationOptions = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof retryQuoteResponseNotification>>, TError,{id: number}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof retryQuoteResponseNotification>>, TError,{id: number}, TContext> => {
+
+const mutationKey = ['retryQuoteResponseNotification'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof retryQuoteResponseNotification>>, {id: number}> = (props) => {
+          const {id} = props ?? {};
+
+          return  retryQuoteResponseNotification(id,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type RetryQuoteResponseNotificationMutationResult = NonNullable<Awaited<ReturnType<typeof retryQuoteResponseNotification>>>
+
+    export type RetryQuoteResponseNotificationMutationError = ErrorType<void>
+
+    /**
+ * @summary Retry a quote decision notification only when delivery is confirmed failed
+ */
+export const useRetryQuoteResponseNotification = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof retryQuoteResponseNotification>>, TError,{id: number}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof retryQuoteResponseNotification>>,
+        TError,
+        {id: number},
+        TContext
+      > => {
+      return useMutation(getRetryQuoteResponseNotificationMutationOptions(options));
+    }
+
 export const getSendInvoiceUrl = (id: number,) => {
 
 

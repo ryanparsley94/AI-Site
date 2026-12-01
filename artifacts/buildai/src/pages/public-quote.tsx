@@ -35,10 +35,10 @@ export default function PublicQuotePage() {
   const qc = useQueryClient();
   const q = useGetPublicQuote(token, { query: { queryKey: getGetPublicQuoteQueryKey(token), enabled: !!token } });
   const respond = useRespondToPublicQuote();
-  const [mode, setMode] = useState<"none" | "accept" | "changes">("none");
+  const [mode, setMode] = useState<"none" | "accept" | "decline" | "changes">("none");
   const [msg, setMsg] = useState("");
   const [err, setErr] = useState<string | null>(null);
-  const [done, setDone] = useState<"accept" | "request_changes" | null>(null);
+  const [done, setDone] = useState<"accept" | "decline" | "request_changes" | null>(null);
 
   if (q.isLoading) return <Shell><div className="space-y-3">{[0, 1, 2].map(i => <div key={i} className="h-32 animate-pulse rounded-xl bg-stone-200" />)}</div></Shell>;
   if (q.isError || !q.data) {
@@ -48,9 +48,9 @@ export default function PublicQuotePage() {
   }
   const d = q.data;
   const a = d.company.quoteAccentColor && /^#[0-9a-fA-F]{3,8}$/.test(d.company.quoteAccentColor) ? d.company.quoteAccentColor : "#1f3a4d";
-  const send = (action: "accept" | "request_changes") => {
+  const send = (action: "accept" | "decline" | "request_changes") => {
     setErr(null);
-    respond.mutate({ token, data: { action, revision: d.revision, ...(action === "request_changes" ? { message: msg.trim() } : {}) } }, {
+    respond.mutate({ token, data: { action, revision: d.revision, ...(["request_changes", "decline"].includes(action) && msg.trim() ? { message: msg.trim() } : {}) } }, {
       onSuccess: response => {
         qc.setQueryData(getGetPublicQuoteQueryKey(token), response);
         setDone(action); setMode("none");
@@ -111,6 +111,8 @@ export default function PublicQuotePage() {
               <p className="font-semibold" data-testid="text-accepted">{done ? "Thank you. Your acceptance has been recorded for the contractor." : "This quote has been accepted."}</p>
             ) : d.status === "changes_requested" ? (
               <div data-testid="text-changes-requested"><p className="font-semibold">{done ? "Your change request was sent." : "Changes have been requested."}</p>{d.changeRequest && <p className="mt-1 whitespace-pre-wrap text-sm text-stone-700">{d.changeRequest}</p>}<p className="mt-1 text-sm text-stone-600">The contractor will send an updated quote.</p></div>
+            ) : d.status === "declined" ? (
+              <div data-testid="text-declined"><p className="font-semibold">{done ? "Your decision has been recorded for the contractor." : "This quote was declined."}</p>{d.responseReason && <p className="mt-1 whitespace-pre-wrap text-sm text-stone-700">Reason: {d.responseReason}</p>}</div>
             ) : d.expired ? (
               <p className="font-semibold" data-testid="text-expired">This quote has expired. Please contact {d.company.name} for an updated quote.</p>
             ) : mode === "accept" ? (
@@ -124,9 +126,17 @@ export default function PublicQuotePage() {
                   <Textarea className="mt-1 min-h-28" maxLength={5000} value={msg} onChange={e => setMsg(e.target.value)} data-testid="input-change-message" /></label>
                 <div className="flex flex-wrap gap-2"><Button className="h-12 text-white hover:text-white" style={{ background: a }} disabled={respond.isPending || !msg.trim()} onClick={() => send("request_changes")} data-testid="button-send-changes">{respond.isPending ? "Sending..." : "Send request"}</Button><Button variant="outline" className="h-12 bg-white text-stone-900 hover:bg-stone-100 hover:text-stone-900" disabled={respond.isPending} onClick={() => setMode("none")}>Back</Button></div>
               </div>
+            ) : mode === "decline" ? (
+              <div className="space-y-3">
+                <p className="text-sm">Confirm that you want to decline quote Q-{d.id} for <strong>{formatCurrency(d.total)}</strong>.</p>
+                <label className="block text-sm font-semibold">Reason (optional)
+                  <Textarea className="mt-1 min-h-24" maxLength={5000} value={msg} onChange={e => setMsg(e.target.value)} data-testid="input-decline-reason" /></label>
+                <div className="flex flex-wrap gap-2"><Button variant="destructive" className="h-12" disabled={respond.isPending} onClick={() => send("decline")} data-testid="button-confirm-decline">{respond.isPending ? "Recording…" : "Confirm decline"}</Button><Button variant="outline" className="h-12 bg-white text-stone-900" disabled={respond.isPending} onClick={() => setMode("none")}>Back</Button></div>
+              </div>
             ) : (
               <div className="flex flex-col gap-2 sm:flex-row">
                 <Button className="h-12 flex-1 text-base text-white hover:text-white" style={{ background: a }} onClick={() => { setErr(null); setMode("accept"); }} data-testid="button-accept">Accept quote</Button>
+                <Button variant="outline" className="h-12 flex-1 bg-white text-base text-stone-900 hover:bg-stone-100 hover:text-stone-900" onClick={() => { setErr(null); setMsg(""); setMode("decline"); }} data-testid="button-decline">Decline quote</Button>
                 <Button variant="outline" className="h-12 flex-1 bg-white text-base text-stone-900 hover:bg-stone-100 hover:text-stone-900" onClick={() => { setErr(null); setMode("changes"); }} data-testid="button-request-changes">Request changes</Button>
               </div>
             )}
