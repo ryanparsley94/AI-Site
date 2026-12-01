@@ -1,6 +1,8 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   useListInvoices,
+  useListJobs,
+  useListContacts,
   useGetCompany,
   useCreateInvoice,
   useGetInvoice,
@@ -12,6 +14,8 @@ import {
   useExportInvoice,
   getListInvoicesQueryKey,
   Invoice,
+  Job,
+  Contact,
 } from "@workspace/api-client-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { format } from "date-fns";
@@ -33,6 +37,7 @@ import { Separator } from "@/components/ui/separator";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { formatCurrency } from "@/lib/utils";
 import { downloadInvoicePDF } from "@/lib/invoice-pdf";
+import { getJobInvoicePrefill } from "@/lib/job-invoice-prefill";
 
 // ── New Invoice dialog ────────────────────────────────────────────────────────
 
@@ -41,9 +46,19 @@ type LineItem = { description: string; quantity: number; unitPrice: number };
 function NewInvoiceDialog({
   open,
   onOpenChange,
+  jobs,
+  contacts,
+  jobsLoading,
+  contactsLoading,
+  initialJobId,
 }: {
   open: boolean;
   onOpenChange: (v: boolean) => void;
+  jobs: Job[];
+  contacts: Contact[];
+  jobsLoading: boolean;
+  contactsLoading: boolean;
+  initialJobId: number | null;
 }) {
   const { toast } = useToast();
   const queryClient = useQueryClient();
@@ -53,6 +68,7 @@ function NewInvoiceDialog({
   const due30 = format(new Date(Date.now() + 30 * 86400000), "yyyy-MM-dd");
 
   const [clientName, setClientName] = useState("");
+  const [selectedJobId, setSelectedJobId] = useState<number | null>(initialJobId);
   const [issueDate, setIssueDate] = useState(today);
   const [dueDate, setDueDate] = useState(due30);
   const [vatPercent, setVatPercent] = useState(20);
@@ -60,6 +76,37 @@ function NewInvoiceDialog({
   const [lines, setLines] = useState<LineItem[]>([
     { description: "", quantity: 1, unitPrice: 0 },
   ]);
+  const prefilledContext = useRef<string | null>(null);
+  const selectedJob = jobs.find((job) => job.id === selectedJobId);
+  const linkedContact = selectedJob?.contactId
+    ? contacts.find((contact) => contact.id === selectedJob.contactId)
+    : undefined;
+
+  useEffect(() => {
+    if (!open) {
+      prefilledContext.current = null;
+      return;
+    }
+    const contextKey = selectedJobId === null ? "standalone" : `job:${selectedJobId}`;
+    if (prefilledContext.current === contextKey) return;
+    if (selectedJobId !== null) {
+      if (jobsLoading || contactsLoading || !selectedJob) return;
+      const prefill = getJobInvoicePrefill(selectedJob, linkedContact);
+      setClientName(prefill.clientName);
+      setNotes(prefill.notes);
+      setLines([{ description: prefill.description, quantity: 1, unitPrice: 0 }]);
+    } else {
+      setClientName("");
+      setNotes("");
+      setLines([{ description: "", quantity: 1, unitPrice: 0 }]);
+    }
+    prefilledContext.current = contextKey;
+  }, [open, selectedJobId, selectedJob, linkedContact, jobsLoading, contactsLoading]);
+
+  const selectJob = (value: string) => {
+    prefilledContext.current = null;
+    setSelectedJobId(value ? Number(value) : null);
+  };
 
   const updateLine = (idx: number, field: keyof LineItem, value: string | number) => {
     setLines(lines.map((l, i) => i === idx ? { ...l, [field]: value } : l));
@@ -80,6 +127,7 @@ function NewInvoiceDialog({
     createInvoice.mutate({
       data: {
         clientName,
+        ...(selectedJobId !== null ? { jobId: selectedJobId } : {}),
         issueDate,
         dueDate,
         vatPercent,
@@ -96,9 +144,13 @@ function NewInvoiceDialog({
       onSuccess: () => {
         toast({ title: "Invoice created" });
         queryClient.invalidateQueries({ queryKey: getListInvoicesQueryKey() });
+        if (selectedJobId !== null) {
+          queryClient.invalidateQueries({ queryKey: getListInvoicesQueryKey({ jobId: selectedJobId }) });
+        }
         onOpenChange(false);
         // reset form
         setClientName(""); setNotes(""); setVatPercent(20);
+        setSelectedJobId(null);
         setIssueDate(today); setDueDate(due30);
         setLines([{ description: "", quantity: 1, unitPrice: 0 }]);
       },
@@ -115,11 +167,36 @@ function NewInvoiceDialog({
           </DialogTitle>
         </DialogHeader>
         <form onSubmit={handleSubmit} className="space-y-5 pt-2">
+          <div className="space-y-2">
+            <Label htmlFor="invoice-job">Job link (optional)</Label>
+            <select
+              id="invoice-job"
+              className="h-11 w-full rounded-md border border-input bg-background px-3 text-sm"
+              value={selectedJobId ?? ""}
+              onChange={(event) => selectJob(event.target.value)}
+              data-testid="select-invoice-job"
+            >
+              <option value="">Standalone invoice</option>
+              {jobs.map((job) => <option key={job.id} value={job.id}>{job.title} — {job.contactName}</option>)}
+            </select>
+            {jobsLoading && <p className="text-xs text-muted-foreground">Loading jobs…</p>}
+            {selectedJobId !== null && !jobsLoading && !selectedJob && <p className="text-sm text-destructive" role="alert" data-testid="text-invoice-job-missing">This job could not be found. Choose another job or clear the selection.</p>}
+            {selectedJob && <>
+              <p className="text-xs text-muted-foreground" data-testid="text-invoice-job-reference">{getJobInvoicePrefill(selectedJob, linkedContact).jobReference} · {selectedJob.title}{selectedJob.description ? ` — ${selectedJob.description}` : ""}</p>
+              {selectedJob.address?.trim() && <p className="text-xs text-muted-foreground" data-testid="text-invoice-job-site">Work site: {selectedJob.address.trim()}</p>}
+              <p className="text-xs text-muted-foreground" data-testid="text-invoice-linked-contact">
+                Linked contact: {linkedContact?.name || selectedJob.contactName}
+                {(linkedContact?.phone || selectedJob.contactPhone) ? ` · ${linkedContact?.phone || selectedJob.contactPhone}` : ""}
+                {linkedContact?.email ? ` · ${linkedContact.email}` : ""}
+                {linkedContact?.email ? " · invoice email will use this contact" : ""}
+              </p>
+            </>}
+          </div>
           {/* Client + dates */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div className="sm:col-span-1 space-y-1">
-              <Label>Client Name *</Label>
-              <Input placeholder="e.g. John Smith" value={clientName} onChange={e => setClientName(e.target.value)} required />
+              <Label htmlFor="invoice-client-name">Client Name *</Label>
+              <Input id="invoice-client-name" data-testid="input-invoice-client-name" placeholder="e.g. John Smith" value={clientName} onChange={e => setClientName(e.target.value)} required />
             </div>
             <div className="space-y-1">
               <Label>Issue Date</Label>
@@ -142,6 +219,7 @@ function NewInvoiceDialog({
                     value={l.description}
                     onChange={e => updateLine(idx, "description", e.target.value)}
                     className="flex-1"
+                    data-testid={`input-invoice-line-${idx}-description`}
                   />
                   <Input
                     type="number" min="0.5" step="0.5"
@@ -149,6 +227,7 @@ function NewInvoiceDialog({
                     onChange={e => updateLine(idx, "quantity", Number(e.target.value))}
                     className="w-20"
                     placeholder="Qty"
+                    data-testid={`input-invoice-line-${idx}-quantity`}
                   />
                   <Input
                     type="number" min="0" step="0.01"
@@ -156,6 +235,7 @@ function NewInvoiceDialog({
                     onChange={e => updateLine(idx, "unitPrice", Number(e.target.value))}
                     className="w-28"
                     placeholder="£ Unit price"
+                    data-testid={`input-invoice-line-${idx}-price`}
                   />
                   <span className="text-sm font-medium w-20 text-right shrink-0">
                     {formatCurrency(l.quantity * l.unitPrice)}
@@ -207,7 +287,7 @@ function NewInvoiceDialog({
 
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>
-            <Button type="submit" disabled={createInvoice.isPending} className="gap-2">
+            <Button type="submit" disabled={createInvoice.isPending || (selectedJobId !== null && (jobsLoading || !selectedJob))} className="gap-2" data-testid="button-submit-invoice">
               <FilePlus className="h-4 w-4" />
               {createInvoice.isPending ? "Creating..." : "Create Invoice"}
             </Button>
@@ -367,6 +447,9 @@ function InvoiceDetail({
         <div>
           <h2 className="text-xl font-bold text-secondary">{invoice.invoiceNumber}</h2>
           {invoice.clientName && <p className="text-muted-foreground text-sm mt-0.5">{invoice.clientName}</p>}
+          {invoice.jobId != null && <Badge variant="outline" className="mt-2" data-testid="invoice-source-badge">
+            {invoice.quoteId ? `From accepted quote #${invoice.quoteId}` : `Direct job invoice · JOB-${String(invoice.jobId).padStart(4, "0")}`}
+          </Badge>}
           <div className="flex gap-4 mt-2 text-sm text-muted-foreground">
             <span>Issued: {invoice.issueDate}</span>
             <span>Due: {invoice.dueDate}</span>
@@ -542,8 +625,14 @@ function InvoiceDetail({
 
 export default function Invoices() {
   const { data: invoices = [], isLoading } = useListInvoices();
+  const { data: jobs = [], isLoading: jobsLoading } = useListJobs();
+  const { data: contacts = [], isLoading: contactsLoading } = useListContacts();
+  const requestedJobId = (() => {
+    const value = Number(new URLSearchParams(window.location.search).get("jobId"));
+    return Number.isSafeInteger(value) && value > 0 ? value : null;
+  })();
   const [selectedId, setSelectedId] = useState<number | null>(null);
-  const [isNewOpen, setIsNewOpen] = useState(false);
+  const [isNewOpen, setIsNewOpen] = useState(() => requestedJobId !== null);
 
   const sorted = [...invoices].sort((a, b) =>
     new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
@@ -551,7 +640,15 @@ export default function Invoices() {
 
   return (
     <>
-    <NewInvoiceDialog open={isNewOpen} onOpenChange={setIsNewOpen} />
+    <NewInvoiceDialog
+      open={isNewOpen}
+      onOpenChange={setIsNewOpen}
+      jobs={jobs}
+      contacts={contacts}
+      jobsLoading={jobsLoading}
+      contactsLoading={contactsLoading}
+      initialJobId={requestedJobId}
+    />
     <div className="flex-1 flex h-full bg-muted/30 overflow-hidden">
       {/* List panel */}
       <div className={`flex flex-col border-r bg-background ${selectedId ? "hidden md:flex md:w-96 shrink-0" : "flex-1"}`}>

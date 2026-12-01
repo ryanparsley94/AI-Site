@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useLocation } from "wouter";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   useListQuotes, useDeleteQuote, useDuplicateQuote, useListContacts, useListJobs, useListCalls, useGetCompany,
@@ -23,6 +24,7 @@ function callItems(ms: Extracted["materials"]) {
 }
 
 export default function Quotes() {
+  const [location] = useLocation();
   const quotesQ = useListQuotes(undefined, { query: { queryKey: getListQuotesQueryKey(), refetchInterval: 15000 } });
   const { data: contacts = [] } = useListContacts();
   const { data: jobs = [] } = useListJobs();
@@ -43,7 +45,14 @@ export default function Quotes() {
   const base = (): QuoteWorkflow => ({ ...blankQuoteWorkflow(), paymentTerms: company?.paymentTerms ?? "" });
 
   const fromContact = (c: Contact): Partial<QuoteWorkflow> => ({ customerName: c.name, customerPhone: c.phone, customerEmail: c.email ?? "", billingAddress: c.address ?? "", siteAddress: c.address ?? "" });
-  const fromJob = (j: Job): Partial<QuoteWorkflow> => ({ customerName: j.contactName, customerPhone: j.contactPhone, siteAddress: j.address ?? "", scope: j.description ?? "" });
+  const fromJob = (j: Job, c?: Contact): Partial<QuoteWorkflow> => ({
+    customerName: c?.name || j.contactName,
+    customerPhone: c?.phone || j.contactPhone,
+    customerEmail: c?.email ?? "",
+    billingAddress: c?.address ?? "",
+    siteAddress: j.address ?? "",
+    scope: j.description ?? "",
+  });
 
   useEffect(() => {
     if (!quoteDraft?.length || !company) return;
@@ -65,7 +74,7 @@ export default function Quotes() {
     } else if (kind === "job") {
       const j = jobs.find(x => x.id === id); if (!j) return;
       const c = contacts.find(x => x.id === j.contactId);
-      open({ quote: null, workflow: { ...w, ...(c ? fromContact(c) : {}), ...fromJob(j) }, title: j.title, contactId: j.contactId ?? null, jobId: j.id });
+      open({ quote: null, workflow: { ...w, ...fromJob(j, c) }, title: j.title, contactId: j.contactId ?? null, jobId: j.id });
     } else {
       const c: Call | undefined = calls.find(x => x.id === id); if (!c) return;
       setBusy(true);
@@ -91,7 +100,10 @@ export default function Quotes() {
   useEffect(() => {
     if (launched.current || !company) return;
     const raw = sessionStorage.getItem("buildai_prefill_quote");
-    const p = new URLSearchParams(window.location.search);
+    const search = location.includes("?")
+      ? location.slice(location.indexOf("?") + 1)
+      : window.location.search;
+    const p = new URLSearchParams(search);
     if (raw) {
       launched.current = true;
       sessionStorage.removeItem("buildai_prefill_quote");
@@ -106,12 +118,14 @@ export default function Quotes() {
       return;
     }
     const jobId = Number(p.get("jobId")), contactId = Number(p.get("contactId")), callId = Number(p.get("callId"));
-    if (!jobId && !contactId && !callId) { launched.current = true; return; }
-    if (!jobs.length && !contacts.length && !calls.length) return;
+    if (!jobId && !contactId && !callId) return;
+    if (jobId && !jobs.some((job) => job.id === jobId)) return;
+    if (contactId && !contacts.some((contact) => contact.id === contactId)) return;
+    if (callId && !calls.some((call) => call.id === callId)) return;
     launched.current = true;
     void start(jobId ? "job" : callId ? "call" : "contact", jobId || callId || contactId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [company, jobs, contacts, calls]);
+  }, [company, jobs, contacts, calls, location]);
 
   const openQuote = (q: Quote) => {
     if (q.workflow) { open({ quote: q, workflow: normalizeWorkflow(q.workflow as unknown as QuoteWorkflow), title: q.title, contactId: q.contactId, callId: q.callId, jobId: q.jobId }); return; }

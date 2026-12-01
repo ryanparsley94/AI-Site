@@ -3,12 +3,13 @@ import { Link, useLocation, useRoute } from "wouter";
 import { format, isValid, parseISO } from "date-fns";
 import {
   ArrowLeft, ArrowUpRight, CalendarDays, Check, ChevronRight, ClipboardList, Clock3,
-  FileCheck2, FileText, HardHat, History, Mail, MapPin, MessageSquareText, Package,
+  FileCheck2, FilePlus, FileText, HardHat, History, Mail, MapPin, MessageSquareText, Package,
   Phone, ReceiptText, ShieldCheck, StickyNote, UserRound, Wrench, Image as ImageIcon,
   CircleHelp, Pencil, Save, X, RefreshCw
 } from "lucide-react";
 import {
-  getGetJobQueryKey, useGetJob, useListCalls,
+  getGetJobQueryKey, getListInvoicesQueryKey, getListQuotesQueryKey,
+  useConvertQuoteToInvoice, useGetJob, useListCalls,
   useListCertificates, useListContacts, useListEmailThreads, useListInvoices,
   useListQuotes, useListTasks, useUpdateJob
 } from "@workspace/api-client-react";
@@ -96,6 +97,7 @@ export default function JobWorkspace() {
   const { data: allThreads = [], isLoading: threadsLoading, isError: threadsError } = useListEmailThreads();
   const { data: contacts = [] } = useListContacts();
   const updateJob = useUpdateJob();
+  const convertQuoteToInvoice = useConvertQuoteToInvoice();
 
   const job = jobQuery.data;
   const contact = useMemo(() => job?.contactId ? contacts.find((item) => item.id === job.contactId) : undefined, [job?.contactId, contacts]);
@@ -103,6 +105,9 @@ export default function JobWorkspace() {
   const jobCertificates = useMemo(() => certificates.filter((certificate) => certificate.jobId === String(id)), [certificates, id]);
   const emails = useMemo(() => job?.contactId ? allThreads.filter((thread) => thread.contactId === job.contactId) : [], [allThreads, job?.contactId]);
   const pendingTaskCount = allTasks.filter((task) => task.status === "pending").length;
+  const acceptedQuotesWithoutInvoice = quotes.filter((quote) =>
+    quote.status === "accepted" && !invoices.some((invoice) => invoice.quoteId === quote.id)
+  );
 
   const saveNotes = () => {
     updateJob.mutate({ id, data: { notes: notesDraft } }, {
@@ -112,6 +117,18 @@ export default function JobWorkspace() {
         setEditingNotes(false);
       },
       onError: () => toast({ title: "Could not save notes", description: "Please try again.", variant: "destructive" })
+    });
+  };
+
+  const createInvoiceFromAcceptedQuote = (quoteId: number) => {
+    convertQuoteToInvoice.mutate({ id: quoteId }, {
+      onSuccess: () => {
+        queryClient.invalidateQueries({ queryKey: getListInvoicesQueryKey() });
+        queryClient.invalidateQueries({ queryKey: getListInvoicesQueryKey({ jobId: id }) });
+        queryClient.invalidateQueries({ queryKey: getListQuotesQueryKey({ jobId: id }) });
+        toast({ title: "Draft invoice created from accepted quote" });
+      },
+      onError: () => toast({ title: "Could not create invoice from this quote", variant: "destructive" }),
     });
   };
 
@@ -154,6 +171,8 @@ export default function JobWorkspace() {
             <div className="flex flex-wrap items-center gap-2">
               <a href={`tel:${job.contactPhone}`} className="inline-flex h-9 items-center justify-center gap-2 rounded-md border border-border bg-background/55 px-3 text-sm font-medium transition-colors hover:border-primary/40 hover:bg-primary/5" data-testid="link-call-customer"><Phone size={15} />Call customer</a>
               <Button variant="outline" onClick={() => { setNotesDraft(job.notes ?? ""); setActiveTab("notes"); setEditingNotes(true); }} className="gap-2" data-testid="button-edit-job-notes"><Pencil size={15} />Add note</Button>
+              <Button variant="outline" onClick={() => setLocation(`/quotes?jobId=${id}`)} className="min-h-11 flex-1 gap-2 sm:flex-none" data-testid="button-create-job-quote"><FileText size={16} />Create Quote</Button>
+              <Button onClick={() => setLocation(`/invoices?jobId=${id}`)} className="min-h-11 flex-1 gap-2 sm:flex-none" data-testid="button-create-job-invoice"><FilePlus size={16} />Create Invoice</Button>
             </div>
           </div>
           <JobMarketingMessages key={job.id} job={job} />
@@ -173,9 +192,17 @@ export default function JobWorkspace() {
           {activeTab === "overview" && <Overview job={job} quotes={quotes} invoices={invoices} certificates={jobCertificates} calls={calls} setActiveTab={setActiveTab} quotesError={quotesError} invoicesError={invoicesError} />}
           {activeTab === "customer" && <div className="workspace-panel rounded-2xl p-5 sm:p-7"><SectionHeading eyebrow="People & place" title="Customer and site" note="The customer and location details recorded against this work order." /><div className="grid gap-5 lg:grid-cols-2"><div className="rounded-xl border border-border/70 bg-background/25 p-4"><div className="mb-3 flex items-center gap-2 text-sm font-semibold"><UserRound size={16} className="text-primary" />Customer</div><DataRow label="Name" value={job.contactName} testId="text-customer-name" /><DataRow label="Telephone" value={job.contactPhone} testId="text-customer-phone" /><DataRow label="Email" value={contact?.email} testId="text-customer-email" /><DataRow label="Contact record" value={contact ? `Contact #${contact.id}` : job.contactId ? `Contact #${job.contactId}` : "Not linked"} /></div><div className="rounded-xl border border-border/70 bg-background/25 p-4"><div className="mb-3 flex items-center gap-2 text-sm font-semibold"><MapPin size={16} className="text-primary" />Work site</div><DataRow label="Address" value={job.address} testId="text-job-address" /><DataRow label="Service" value={job.serviceType} /><DataRow label="Description" value={job.description} /></div></div>{contact?.address && <div className="mt-4 rounded-lg border border-border/60 px-4 py-3 text-sm"><span className="text-xs uppercase tracking-wider text-muted-foreground">Customer address</span><p className="mt-1">{contact.address}</p></div>}</div>}
           {activeTab === "schedule" && <div className="workspace-panel rounded-2xl p-5 sm:p-7"><SectionHeading eyebrow="Plan the visit" title="Appointments & schedule" note="Schedule data currently comes from the job record." /><div className="grid gap-4 md:grid-cols-[1fr_1fr]"><div className="rounded-xl border border-primary/20 bg-primary/[.06] p-5"><div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-primary"><CalendarDays size={15} />Scheduled visit</div><p className="workspace-title mt-4 text-2xl font-semibold">{dateLabel(job.scheduledAt, "EEEE, d MMMM yyyy")}</p><p className="mt-1 text-sm text-muted-foreground">{dateLabel(job.scheduledAt, "HH:mm")}</p></div><div className="rounded-xl border border-border/70 bg-background/25 p-5"><div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-muted-foreground"><Clock3 size={15} />Estimated duration</div><p className="workspace-title mt-4 text-2xl font-semibold">{job.estimatedDuration ? `${job.estimatedDuration} minutes` : "Not estimated"}</p><p className="mt-1 text-sm text-muted-foreground">No separate appointment history is available.</p></div></div><div className="mt-5"><EmptyState title="Appointment history is not available" detail="Only the current scheduled date and estimated duration are available in the job record. No separate appointment history can be shown." /></div><Link href="/jobs" className="mt-5 inline-flex items-center gap-2 text-sm font-semibold text-primary" data-testid="link-edit-schedule">Manage schedule from Jobs <ArrowUpRight size={14} /></Link></div>}
-          {activeTab === "quotes" && <CollectionPanel eyebrow="Estimate & scope" title="Linked quotes" loading={quotesLoading} error={quotesError} onRetry={() => refetchQuotes()} emptyTitle="No quote linked" emptyDetail="There are no quotes attached to this job yet. Link a saved quote from the job edit form." link="Open quotes" href="/quotes">{quotes.map((quote) => <div key={quote.id} className="flex flex-col gap-3 rounded-xl border border-border/70 bg-background/25 p-4 sm:flex-row sm:items-center sm:justify-between" data-testid={`row-job-quote-${quote.id}`}><div><p className="font-semibold">{quote.title}</p><p className="mt-1 text-xs text-muted-foreground">Quote #{quote.id} · {quote.materials.length} line items · {dateLabel(quote.createdAt, "d MMM yyyy")}</p></div><div className="flex items-center justify-between gap-3 sm:justify-end"><span className="font-mono text-sm font-semibold text-primary">{formatCurrency(quote.totalIncVat ?? quote.grandTotal)}</span><Link href="/quotes" className="inline-flex items-center gap-1 text-xs font-semibold text-muted-foreground hover:text-foreground" data-testid={`link-open-quote-${quote.id}`}>View<ArrowUpRight size={13} /></Link></div></div>)}</CollectionPanel>}
+          {activeTab === "quotes" && <CollectionPanel eyebrow="Estimate & scope" title="Linked quotes" loading={quotesLoading} error={quotesError} onRetry={() => refetchQuotes()} emptyTitle="No quote linked" emptyDetail="There are no quotes attached to this job yet." emptyContent={<Button onClick={() => setLocation(`/quotes?jobId=${id}`)} className="min-h-11 gap-2" data-testid="button-create-job-quote-empty"><FileText size={16} />Create Quote</Button>}>{quotes.map((quote) => <div key={quote.id} className="flex flex-col gap-3 rounded-xl border border-border/70 bg-background/25 p-4 sm:flex-row sm:items-center sm:justify-between" data-testid={`row-job-quote-${quote.id}`}><div><p className="font-semibold">{quote.title}</p><p className="mt-1 text-xs text-muted-foreground">Quote #{quote.id} · {quote.materials.length} line items · {dateLabel(quote.createdAt, "d MMM yyyy")}</p></div><div className="flex items-center justify-between gap-3 sm:justify-end"><span className="font-mono text-sm font-semibold text-primary">{formatCurrency(quote.totalIncVat ?? quote.grandTotal)}</span><Link href="/quotes" className="inline-flex items-center gap-1 text-xs font-semibold text-muted-foreground hover:text-foreground" data-testid={`link-open-quote-${quote.id}`}>View<ArrowUpRight size={13} /></Link></div></div>)}</CollectionPanel>}
           {activeTab === "purchase-orders" && <div className="workspace-panel rounded-2xl p-5 sm:p-7"><SectionHeading eyebrow="Procurement" title="Purchase orders" note="Supplier commitments for this job." /><EmptyState title="Purchase orders are not available yet" detail="CREWON does not currently have a purchase-order record or job-to-order linkage. No orders are being shown or implied." /></div>}
-          {activeTab === "invoices" && <CollectionPanel eyebrow="Billing" title="Invoices" loading={invoicesLoading} error={invoicesError} onRetry={() => refetchInvoices()} emptyTitle="No invoices recorded" emptyDetail="No invoices are linked to this job. Create or link an invoice in the invoices workspace." link="Open invoices" href="/invoices">{invoices.map((invoice) => <div key={invoice.id} className="flex flex-col gap-3 rounded-xl border border-border/70 bg-background/25 p-4 sm:flex-row sm:items-center sm:justify-between" data-testid={`row-job-invoice-${invoice.id}`}><div><p className="font-semibold">{invoice.invoiceNumber}</p><p className="mt-1 text-xs text-muted-foreground">{invoice.clientName || job.contactName} · Due {dateLabel(invoice.dueDate, "d MMM yyyy")}</p></div><div className="flex items-center justify-between gap-3 sm:justify-end"><span className="font-mono text-sm font-semibold text-primary">{formatCurrency(invoice.total)}</span><Badge variant="outline" className="capitalize">{invoice.status}</Badge></div></div>)}</CollectionPanel>}
+          {activeTab === "invoices" && <div className="space-y-4">
+            {acceptedQuotesWithoutInvoice.map((quote) => <div key={quote.id} className="workspace-panel flex flex-col gap-3 rounded-xl border-primary/25 p-4 sm:flex-row sm:items-center sm:justify-between" data-testid={`accepted-quote-invoice-option-${quote.id}`}>
+              <div><p className="font-semibold">Create invoice from accepted quote</p><p className="mt-1 text-sm text-muted-foreground">Q-{quote.id} · {quote.title} · {formatCurrency(quote.totalIncVat ?? quote.grandTotal)}</p><p className="mt-1 text-xs text-muted-foreground">Creates a draft invoice only. It will not be sent, and no payment or deposit is recorded.</p></div>
+              <Button className="min-h-11 gap-2" disabled={convertQuoteToInvoice.isPending} onClick={() => createInvoiceFromAcceptedQuote(quote.id)} data-testid={`button-convert-accepted-quote-${quote.id}`}><ReceiptText size={16} />{convertQuoteToInvoice.isPending ? "Creating…" : "Create from quote"}</Button>
+            </div>)}
+            <CollectionPanel eyebrow="Billing" title="Invoices" loading={invoicesLoading} error={invoicesError} onRetry={() => refetchInvoices()} emptyTitle="No invoices recorded" emptyDetail="Create a direct invoice for this job, or convert an accepted quote above." emptyContent={<Button onClick={() => setLocation(`/invoices?jobId=${id}`)} className="min-h-11 gap-2" data-testid="button-create-job-invoice-empty"><FilePlus size={16} />Create Invoice</Button>}>
+              {invoices.map((invoice) => <div key={invoice.id} className="flex flex-col gap-3 rounded-xl border border-border/70 bg-background/25 p-4 sm:flex-row sm:items-center sm:justify-between" data-testid={`row-job-invoice-${invoice.id}`}><div><p className="font-semibold">{invoice.invoiceNumber}</p><p className="mt-1 text-xs text-muted-foreground">{invoice.clientName || job.contactName} · Due {dateLabel(invoice.dueDate, "d MMM yyyy")}</p><Badge variant="outline" className="mt-2 text-[10px]" data-testid={`invoice-source-${invoice.id}`}>{invoice.quoteId ? `From accepted quote #${invoice.quoteId}` : "Direct job invoice"}</Badge></div><div className="flex items-center justify-between gap-3 sm:justify-end"><span className="font-mono text-sm font-semibold text-primary">{formatCurrency(invoice.total)}</span><Badge variant="outline" className="capitalize">{invoice.status}</Badge></div></div>)}
+            </CollectionPanel>
+          </div>}
           {activeTab === "certificates" && <CollectionPanel eyebrow="Compliance & handover" title="Certificates" loading={certificatesLoading} error={certificatesError} emptyTitle="No certificates linked" emptyDetail="No saved certificates match this job ID." link="Open certificates" href="/certificates">{jobCertificates.map((certificate) => <div key={certificate.id} className="flex items-center justify-between gap-4 rounded-xl border border-border/70 bg-background/25 p-4" data-testid={`row-job-certificate-${certificate.id}`}><div className="flex items-center gap-3"><span className="rounded-lg bg-primary/10 p-2 text-primary"><FileCheck2 size={17} /></span><div><p className="font-semibold">{certificate.title}</p><p className="mt-1 text-xs capitalize text-muted-foreground">{certificate.type.replaceAll("_", " ")} · Created {dateLabel(certificate.createdAt, "d MMM yyyy")}</p></div></div><Link href="/certificates" className="text-xs font-semibold text-primary" data-testid={`link-certificate-${certificate.id}`}>Open</Link></div>)}</CollectionPanel>}
           {activeTab === "documents" && <div className="workspace-panel rounded-2xl p-5 sm:p-7"><SectionHeading eyebrow="Site evidence" title="Photos & documents" note="Files kept with the job record." /><EmptyState title="No job file storage available" detail="There is no job-file entity or upload endpoint in CREWON yet. Photos and documents cannot be saved to this job." /></div>}
           {activeTab === "notes" && <div className="workspace-panel rounded-2xl p-5 sm:p-7"><div className="flex flex-wrap items-start justify-between gap-3"><SectionHeading eyebrow="Working record" title="Job notes" note="Notes are saved to the job record." />{!editingNotes && <Button variant="outline" size="sm" onClick={() => { setNotesDraft(job.notes ?? ""); setEditingNotes(true); }} className="gap-2" data-testid="button-edit-notes"><Pencil size={14} />Edit notes</Button>}</div>{editingNotes ? <div className="space-y-3"><Textarea value={notesDraft} onChange={(event) => setNotesDraft(event.target.value)} rows={7} placeholder="Add practical details for the office and field team…" data-testid="input-job-notes" /><div className="flex justify-end gap-2"><Button variant="ghost" onClick={() => setEditingNotes(false)} data-testid="button-cancel-notes"><X size={14} className="mr-1" />Cancel</Button><Button onClick={saveNotes} disabled={updateJob.isPending} data-testid="button-save-notes"><Save size={14} className="mr-2" />{updateJob.isPending ? "Saving…" : "Save notes"}</Button></div></div> : job.notes ? <div className="whitespace-pre-wrap rounded-xl border border-border/70 bg-background/25 p-5 text-sm leading-7" data-testid="text-job-notes">{job.notes}</div> : <EmptyState title="No notes added" detail="Keep access information, agreed scope details or site observations here for the team." />}{!job.notes && !editingNotes && <Button variant="outline" className="mt-4" onClick={() => { setNotesDraft(""); setEditingNotes(true); }} data-testid="button-add-notes">Add the first note</Button>}</div>}
@@ -193,12 +220,12 @@ function RowsSkeleton() {
   return <div className="animate-pulse space-y-3"><div className="h-16 rounded-xl bg-muted/60" /><div className="h-16 rounded-xl bg-muted/60" /></div>;
 }
 
-function CollectionPanel({ eyebrow, title, loading, error, onRetry, emptyTitle, emptyDetail, link, href, children }: {
+function CollectionPanel({ eyebrow, title, loading, error, onRetry, emptyTitle, emptyDetail, link, href, emptyContent, children }: {
   eyebrow: string; title: string; loading: boolean; error: boolean; onRetry?: () => void;
-  emptyTitle: string; emptyDetail: string; link?: string; href?: string; children: ReactNode;
+  emptyTitle: string; emptyDetail: string; link?: string; href?: string; emptyContent?: ReactNode; children: ReactNode;
 }) {
   const isEmpty = !loading && !error && (Array.isArray(children) ? children.length === 0 : !children);
-  return <div className="workspace-panel rounded-2xl p-5 sm:p-7"><SectionHeading eyebrow={eyebrow} title={title} />{loading ? <RowsSkeleton /> : error ? <div className="space-y-3"><EmptyState title="Could not load records" detail="The saved records are temporarily unavailable." />{onRetry && <Button variant="outline" size="sm" onClick={onRetry} data-testid="button-retry-collection"><RefreshCw size={14} className="mr-2" />Retry</Button>}</div> : isEmpty ? <EmptyState title={emptyTitle} detail={emptyDetail} link={link} href={href} /> : <div className="space-y-3">{children}</div>}</div>;
+  return <div className="workspace-panel rounded-2xl p-5 sm:p-7"><SectionHeading eyebrow={eyebrow} title={title} />{loading ? <RowsSkeleton /> : error ? <div className="space-y-3"><EmptyState title="Could not load records" detail="The saved records are temporarily unavailable." />{onRetry && <Button variant="outline" size="sm" onClick={onRetry} data-testid="button-retry-collection"><RefreshCw size={14} className="mr-2" />Retry</Button>}</div> : isEmpty ? <div className="space-y-4"><EmptyState title={emptyTitle} detail={emptyDetail} link={link} href={href} />{emptyContent}</div> : <div className="space-y-3">{children}</div>}</div>;
 }
 
 function Overview({ job, quotes, invoices, certificates, calls, setActiveTab, quotesError, invoicesError }: {
