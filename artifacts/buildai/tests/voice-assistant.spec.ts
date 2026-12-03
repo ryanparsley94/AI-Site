@@ -6,8 +6,7 @@ test.beforeEach(async ({ page }) => {
     if (path.startsWith("/api/voice/")) return route.fallback();
     if (path === "/api/public-demo/options") return route.fulfill({ json: {
       businessName: "Parsley Electrical",
-      bots: [{ id: 7, name: "Oliver", defaultVoice: "marin" }],
-      voices: ["alloy", "ash", "ballad", "coral", "echo", "sage", "shimmer", "verse", "marin", "cedar"].map(id => ({ id, label: id[0].toUpperCase() + id.slice(1) })),
+      bots: [{ id: 7, name: "Edward", defaultVoice: "cedar" }],
       displayNames: ["Ash", "James", "Sophie", "Emma", "Oliver", "Charlotte"],
       languagePreference: "British English · UK pronunciation (guided by instructions; voice accent can vary)",
     } });
@@ -25,9 +24,12 @@ test("collapsed global control, text command and clearing on close", async ({ pa
     expect(route.request().postDataJSON().transcript).toBe("Today's schedule");
     await route.fulfill({ json: { action: "schedule", spokenResponse: "No active jobs today.", navigateTo: "/jobs" } });
   });
-  await page.goto("/");
+  await page.goto("/jobs");
   await expect(page.getByTestId("panel-voice")).toHaveCount(0);
   await page.getByTestId("button-voice-open").click();
+  const spokenVoice = page.getByLabel("Spoken voice");
+  await expect(spokenVoice.locator("option")).toHaveCount(6);
+  await expect(spokenVoice.locator("option").evaluateAll(options => options.map(option => option.textContent))).resolves.toEqual(["Edward", "Arthur", "George", "Charlotte", "Sophie", "Amelia"]);
   await page.getByTestId("input-voice-text").fill("Today's schedule");
   await page.getByTestId("button-voice-send").click();
   await expect(page).toHaveURL(/\/jobs$/);
@@ -88,7 +90,16 @@ test("embedded browser demo explains microphone denial and offers standalone ope
   }));
   await page.route("**/api/public-demo/realtime-session", route => {
     realtimeStarts++;
-    return route.fulfill({ json: { clientSecret: "test-only", demoId: "test-demo", receptionistName: "Oliver", assistantId: 7, voice: "marin" } });
+    return route.fulfill({
+      json: {
+        clientSecret: "test-only",
+        demoId: "test-demo",
+        receptionistName: "Edward",
+        assistantId: 7,
+        voice: "cedar",
+        openingGreeting: "Hello, you've reached Parsley Electrical. How can I help?",
+      },
+    });
   });
   await page.goto("/");
   await page.setViewportSize({ width: 390, height: 844 });
@@ -97,7 +108,7 @@ test("embedded browser demo explains microphone denial and offers standalone ope
   await page.getByTestId("input-business-website").fill("https://www.parsleyelectrical.co.uk");
   await page.getByTestId("button-preview-website").click();
   await page.getByRole("checkbox").check();
-  await page.getByRole("button", { name: "Meet Oliver" }).click();
+  await page.getByRole("button", { name: "Meet Edward" }).click();
   await page.getByTestId("button-start-live-call").click();
   await expect(page.getByTestId("status-live-demo-error")).toContainText("browser or embedded preview did not grant microphone access");
   await expect(page.getByTestId("status-live-demo-error")).toContainText("Nothing was recorded and no call started");
@@ -158,7 +169,7 @@ test("generated demo sample is reused by audio replay and never falls back to br
   expect(browserSpeech).toBe(0);
 });
 
-test("voice preview and instant callback carry the selected receptionist, bot and supported Realtime voice", async ({ page }) => {
+test("demo preview and callback use the receptionist's saved voice without a public voice override", async ({ page }) => {
   let previewUrl = "";
   let callbackBody: Record<string, unknown> | null = null;
   await page.route("**/api/public-demo/sample-audio?**", async route => {
@@ -167,25 +178,158 @@ test("voice preview and instant callback carry the selected receptionist, bot an
   });
   await page.route("**/api/public-demo/phone-call", async route => {
     callbackBody = route.request().postDataJSON();
-    await route.fulfill({ status: 202, json: { demoId: "test-demo", status: "queued", message: "Call requested for Sophie using OpenAI Realtime voice cedar.", assistantId: 7, assistantName: "Sophie", receptionistName: "Sophie", voice: "cedar" } });
+    await route.fulfill({ status: 202, json: { demoId: "test-demo", status: "queued", message: "Call requested for Sophie using the Edward voice.", assistantId: 7, assistantName: "Sophie", receptionistName: "Sophie", voice: "cedar" } });
   });
   await page.goto("/");
   await page.getByRole("button", { name: "Hear a Demo Call" }).click();
   await page.getByLabel("Demo receptionist name").selectOption("Sophie");
-  await page.getByLabel("OpenAI Realtime voice").selectOption("cedar");
   await page.getByRole("button", { name: "Preview selected voice" }).click();
-  await expect(page.locator('audio[aria-label="Voice preview for Sophie, OpenAI voice cedar"]')).toBeVisible();
+  await expect(page.locator('audio[aria-label="Voice preview for Sophie, Edward"]')).toBeVisible();
   expect(new URL(previewUrl).searchParams.get("assistantId")).toBe("7");
-  expect(new URL(previewUrl).searchParams.get("voice")).toBe("cedar");
+  expect(new URL(previewUrl).searchParams.has("voice")).toBe(false);
   expect(new URL(previewUrl).searchParams.get("receptionistName")).toBe("Sophie");
   await page.getByRole("button", { name: "Get a demo call" }).click();
   await page.getByLabel("Your phone number (international format)").fill("+447700900123");
   await page.getByRole("checkbox").check();
   await page.getByRole("button", { name: "Call me now" }).click();
-  await expect.poll(() => callbackBody).toMatchObject({ assistantId: 7, voice: "cedar", receptionistName: "Sophie", consent: true });
+  await expect.poll(() => callbackBody).toMatchObject({ assistantId: 7, receptionistName: "Sophie", consent: true });
+  expect(callbackBody).not.toHaveProperty("voice");
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await page.setViewportSize({ width: 1440, height: 960 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+});
+
+test("phone assistant offers exactly six curated voices and requires saving before preview", async ({ page }) => {
+  await page.goto("/assistants");
+  await page.getByRole("button", { name: "New Assistant" }).click();
+  await page.getByRole("button", { name: "Phone Operator" }).click();
+  const select = page.locator('select[name="realtimeVoice"]');
+  await expect(select.locator("option")).toHaveCount(6);
+  await expect(select.locator("option").evaluateAll(options => options.map(option => (option as HTMLOptionElement).value))).resolves.toEqual(["cedar", "ash", "echo", "coral", "sage", "shimmer"]);
+  await expect(select.locator("option").evaluateAll(options => options.map(option => option.textContent))).resolves.toEqual(["Edward", "Arthur", "George", "Charlotte", "Sophie", "Amelia"]);
+  await expect(select).toHaveValue("cedar");
+  await expect(page.getByRole("button", { name: "Save receptionist to preview" })).toBeDisabled();
+});
+
+test("Essex Voice Lab API requires an admin session", async ({ page }) => {
+  await page.goto("/");
+  const status = await page.evaluate(async () => {
+    const response = await fetch("/api/voice/essex-design/status", { credentials: "include" });
+    return response.status;
+  });
+  expect(status).toBe(401);
+});
+
+test("Essex Voice Lab auditions unverified provider samples without activating live calls", async ({ page }) => {
+  let designRequests = 0;
+  await page.route("**/api/voice/essex-design/status", route => route.fulfill({ json: { configured: true, activationEnabled: false, liveCallsChanged: false } }));
+  await page.route("**/api/voice/essex-design", async route => {
+    if (route.request().method() !== "POST") return route.fallback();
+    designRequests += 1;
+    await route.fulfill({ json: {
+      status: "unverified",
+      warning: "Generated samples are candidates only. Listen and verify the accent with Ryan; this does not change any receptionist or live call.",
+      text: "Sample greeting for evaluation.",
+      previews: [1, 2, 3].map((n) => ({
+        id: `candidate-${n}`,
+        audioBase64: "dGVzdA==",
+        mediaType: "audio/mpeg",
+        durationSeconds: 2,
+        verified: false,
+        liveEnabled: false,
+      })),
+    } });
+  });
+  await page.goto("/settings");
+  await page.getByRole("tab", { name: "Essex Voice Lab" }).click();
+  await expect(page.getByText("Candidates are unverified")).toBeVisible();
+  await page.getByRole("button", { name: "Generate 3 Essex voice candidates" }).click();
+  await expect(page.getByLabel("Unverified Essex voice candidate 1")).toBeVisible();
+  await expect(page.getByText("Unverified · audition only").first()).toBeVisible();
+  await expect(page.getByText("this does not change any receptionist or live call.")).toBeVisible();
+  expect(designRequests).toBe(1);
+});
+
+test.describe("mobile receptionist voice editing", () => {
+test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+
+test("editing a phone assistant keeps an unsaved voice, previews it, and saves it", async ({ page }) => {
+  let persistedVoice = "cedar";
+  let previewRequest: Record<string, unknown> | null = null;
+  let saveRequest: Record<string, unknown> | null = null;
+  await page.addInitScript(() => {
+    const originalFetch = window.fetch.bind(window);
+    (window as any).__voicePreviewCredentials = [];
+    window.fetch = (input, init) => {
+      if (String(input).includes("/api/assistants/voice-preview")) {
+        (window as any).__voicePreviewCredentials.push(init?.credentials);
+      }
+      return originalFetch(input, init);
+    };
+  });
+  const assistant = () => ({
+    id: 7,
+    name: "Edward",
+    type: "phone",
+    voice: persistedVoice,
+    realtimeVoice: persistedVoice,
+    personality: "professional",
+    greeting: "Hello, thanks for calling.",
+    instructions: "",
+    active: true,
+    callsHandled: 0,
+    jobsBooked: 0,
+    twilioPhoneNumber: null,
+    businessName: "Parsley Electrical",
+    twilioVoice: "Polly.Amy-Neural",
+    receptionistStyle: "Warm and professional.",
+    createdAt: "2026-01-01T00:00:00.000Z",
+  });
+
+  await page.route("**/api/assistants", async route => {
+    if (route.request().method() === "GET") return route.fulfill({ json: [assistant()] });
+    return route.fallback();
+  });
+  await page.route("**/api/assistants/7", async route => {
+    if (route.request().method() === "GET") return route.fulfill({ json: assistant() });
+    if (route.request().method() === "PATCH") {
+      saveRequest = route.request().postDataJSON();
+      persistedVoice = String(saveRequest.realtimeVoice);
+      return route.fulfill({ json: { ...assistant(), ...saveRequest } });
+    }
+    return route.fallback();
+  });
+  await page.route("**/api/assistants/voice-preview", async route => {
+    previewRequest = route.request().postDataJSON();
+    return route.fulfill({ status: 200, contentType: "audio/mpeg", body: Buffer.from("test-audio") });
+  });
+
+  await page.goto("/assistants");
+  await page.getByRole("button", { name: "Edit" }).click();
+
+  const voicePicker = page.locator('select[name="realtimeVoice"]');
+  const pickerBox = await voicePicker.boundingBox();
+  expect(pickerBox).not.toBeNull();
+  expect(pickerBox!.width).toBeGreaterThanOrEqual(280);
+  expect(pickerBox!.height).toBeGreaterThanOrEqual(44);
+  await voicePicker.tap();
+  await voicePicker.selectOption("ash");
+  await expect(voicePicker).toHaveValue("ash");
+  await expect(page.getByRole("status")).toContainText("Unsaved preview only");
+  await expect(page.getByRole("button", { name: "Preview unsaved choice" })).toBeEnabled();
+
+  await page.getByRole("button", { name: "Preview unsaved choice" }).click();
+  await expect.poll(() => previewRequest).toMatchObject({ assistantId: 7, voice: "ash" });
+  await expect.poll(async () => page.evaluate(() => (window as any).__voicePreviewCredentials)).toEqual(["include"]);
+  expect(persistedVoice).toBe("cedar");
+
+  await page.getByRole("button", { name: "Save Changes" }).click();
+  await expect.poll(() => saveRequest).toMatchObject({ voice: "ash", realtimeVoice: "ash" });
+  expect(persistedVoice).toBe("ash");
+
+  await page.getByRole("button", { name: "Edit" }).click();
+  await expect(page.locator('select[name="realtimeVoice"]')).toHaveValue("ash");
+});
 });
 
 test("release before permission resolves stops tracks and does not submit", async ({ page }) => {

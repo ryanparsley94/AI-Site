@@ -6,6 +6,7 @@
   "scripts": {
     "test:marketing": "node test/build-marketing-delivery.mjs && node --test test/.marketing-delivery.test.mjs; result=$?; rm -f test/.marketing-delivery.test.mjs; exit $result",
     "test:quote-acceptance": "node test/build-quote-acceptance.mjs && node --test test/.quote-acceptance.test.mjs; result=$?; rm -f test/.quote-acceptance.test.mjs; exit $result",
+    "test:admin-access": "node test/build-admin-access.mjs && node --test test/.admin-access.test.mjs; result=$?; rm -f test/.admin-access.test.mjs; exit $result",
     "test:isolation-guard": "node --test test/isolation-host.test.mjs",
     "test:isolation-probe": "node test/isolation-probe-server.mjs",
     "test:voice": "esbuild src/lib/voice-actions.test.ts --bundle --platform=node --format=esm --outfile=/tmp/buildai-voice-actions.test.mjs && node --test /tmp/buildai-voice-actions.test.mjs",
@@ -13,7 +14,8 @@
     "build": "node ./build.mjs",
     "start": "node --enable-source-maps ./dist/index.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test:crm-csv": "esbuild src/lib/crm-csv.test.ts --bundle --platform=node --format=esm --outfile=/tmp/crewon-crm-csv.test.mjs && node --test /tmp/crewon-crm-csv.test.mjs"
+    "test:crm-csv": "esbuild src/lib/crm-csv.test.ts --bundle --platform=node --format=esm --outfile=/tmp/crewon-crm-csv.test.mjs && node --test /tmp/crewon-crm-csv.test.mjs",
+    "test:realtime-finalise": "node test/build-realtime-finalise.mjs && node --test test/.realtime-finalise.test.mjs; result=$?; rm -f test/.realtime-finalise.test.mjs; exit $result"
   },
   "dependencies": {
     "@replit/connectors-sdk": "^0.4.1",

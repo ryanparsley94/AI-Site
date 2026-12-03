@@ -5,6 +5,9 @@ import { convertToWav, speechToText } from "@workspace/integrations-openai-ai-se
 import { VoiceCommandBody, VoiceCommandResponse, VoiceTranscribeBody } from "@workspace/api-zod";
 import { adminOnly } from "../lib/adminAuth";
 import { intentSchema, executeVoiceAction } from "../lib/voice-actions";
+import { recordVoiceDiagnostic } from "../lib/voice-diagnostics";
+import { getReceptionistVoicePersona } from "@workspace/api-zod";
+import { resolveTwilioGatherVoice } from "../lib/voice-twiml";
 
 const router = Router();
 // Single-tenant command serialisation: two voice commands cannot race a send or quote append.
@@ -12,6 +15,85 @@ let busy = false;
 router.use("/voice", adminOnly, (_req, res, next) => {
   res.setHeader("Cache-Control", "no-store");
   next();
+});
+
+router.get("/voice/essex-design/status", (_req, res) => {
+  res.json({
+    provider: "ElevenLabs Voice Design",
+    configured: Boolean(process.env.ELEVENLABS_API_KEY),
+    liveCallsChanged: false,
+    activationEnabled: false,
+  });
+});
+
+router.post("/voice/essex-design", async (_req, res): Promise<void> => {
+  const apiKey = process.env.ELEVENLABS_API_KEY;
+  if (!apiKey) {
+    res.status(503).json({
+      error: "ElevenLabs is not configured. Add ELEVENLABS_API_KEY in Replit Secrets and use an ElevenLabs account to generate voice samples.",
+      code: "provider_not_configured",
+    });
+    return;
+  }
+
+  try {
+    const response = await fetch("https://api.elevenlabs.io/v1/text-to-voice/design", {
+      method: "POST",
+      headers: {
+        "xi-api-key": apiKey,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        model_id: "eleven_multilingual_ttv_v2",
+        voice_description: "A natural, personable adult male voice from Essex in South-East England. Clearly local Essex English, warm and calm as a trusted trades receptionist. Contemporary and conversational, not theatrical, exaggerated, or American.",
+        text: "Hello, thanks for calling Parsley Electrical. You're speaking with Edward. Tell me briefly what you need help with and I'll make sure the right person gets back to you.",
+        stream_previews: false,
+        guidance_scale: 4,
+      }),
+      signal: AbortSignal.timeout(45_000),
+    });
+
+    if (!response.ok) {
+      // Do not relay upstream errors: provider responses can include account details.
+      res.status(502).json({ error: "ElevenLabs could not generate voice previews. Check the account, API access, and available credits." });
+      return;
+    }
+
+    const payload = await response.json() as {
+      previews?: Array<{
+        generated_voice_id?: string;
+        audio_base_64?: string;
+        media_type?: string;
+        duration_secs?: number;
+      }>;
+      text?: string;
+    };
+    const previews = (payload.previews ?? []).slice(0, 3).filter((item) =>
+      typeof item.generated_voice_id === "string" &&
+      typeof item.audio_base_64 === "string" &&
+      /^[A-Za-z0-9+/]+=*$/.test(item.audio_base_64),
+    );
+    if (previews.length === 0) {
+      res.status(502).json({ error: "ElevenLabs returned no playable voice samples." });
+      return;
+    }
+
+    res.json({
+      status: "unverified",
+      warning: "Generated samples are candidates only. Listen and verify the accent with Ryan; this does not change any receptionist or live call.",
+      text: payload.text,
+      previews: previews.map((item) => ({
+        id: item.generated_voice_id,
+        audioBase64: item.audio_base_64,
+        mediaType: item.media_type || "audio/mpeg",
+        durationSeconds: item.duration_secs ?? null,
+        verified: false,
+        liveEnabled: false,
+      })),
+    });
+  } catch {
+    res.status(502).json({ error: "ElevenLabs preview request failed or timed out. Live receptionist settings were not changed." });
+  }
 });
 
 router.post("/voice/transcribe", async (req, res): Promise<void> => {
@@ -35,7 +117,7 @@ router.post("/voice/transcribe", async (req, res): Promise<void> => {
 router.post("/voice/command", async (req, res): Promise<void> => {
   const parsed = VoiceCommandBody.safeParse(req.body);
   if (!parsed.success) { res.status(400).json({ error: "Invalid command." }); return; }
-  const { transcript = "", image, voice = "alloy", timeZone = "Europe/London" } = parsed.data;
+  const { transcript = "", image, voice = "cedar", timeZone = "Europe/London" } = parsed.data;
   if ((!transcript.trim() && !image) || transcript.length > 4000 ||
       (image && (image.length > 7_000_000 || !/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/]+=*$/.test(image)))) {
     res.status(400).json({ error: "Provide a command or a JPEG, PNG or WebP photo up to 5 MB." }); return;
@@ -110,7 +192,7 @@ Available quotes: ${JSON.stringify(quotes.map(q => ({ id: q.id, title: q.title }
         model: "gpt-audio", max_completion_tokens: 8192, modalities: ["text", "audio"],
         audio: { voice, format: "wav" },
         messages: [
-          { role: "system", content: "Read the supplied text verbatim in a natural British English accent. Do not add, omit or change any words. You are a text-to-speech reader, not an action executor." },
+          { role: "system", content: `Read the supplied text verbatim in natural British English. Use this subtle style guidance where supported: ${getReceptionistVoicePersona(voice).direction}. Do not add, omit or change any words. You are a text-to-speech reader, not an action executor.` },
           { role: "user", content: result.spokenResponse },
         ],
       });
@@ -131,6 +213,8 @@ import { pool } from "@workspace/db";
 import { logger } from "../lib/logger";
 import { validTwilioRequest } from "../lib/voice-security";
 import { realtimePhoneStreamUrl } from "../lib/realtime-phone";
+import { buildIncomingVoiceResponse, buildOpeningGreeting, buildSpeech, DEFAULT_TWILIO_VOICE } from "../lib/voice-twiml";
+import { emailNotificationReady, smsNotificationReady } from "../lib/notification-readiness";
 
 /** The first pilot uses a controlled interview so a failed AI request cannot lose a caller's message. */
 const questions = [
@@ -157,7 +241,16 @@ type Session = {
   completed: boolean;
   notification_status: string;
   customer_confirmation_status: string;
+  opening_greeting_started: boolean;
 };
+
+async function claimCallOpening(callSid: string): Promise<boolean> {
+  const result = await pool.query(
+    "UPDATE voice_call_sessions SET opening_greeting_started=true WHERE call_sid=$1 AND opening_greeting_started=false RETURNING call_sid",
+    [callSid],
+  );
+  return result.rows.length === 1;
+}
 
 export const phoneRouter = PhoneRouter();
 
@@ -181,10 +274,26 @@ phoneRouter.use(["/voice/incoming", "/voice/answer", "/voice/status"], (req, res
   next();
 });
 
-function ask(step: number, prefix = ""): string {
+function ask(step: number, prefix = "", voiceId: string = DEFAULT_TWILIO_VOICE): string {
   const question = questions[step]?.[1];
-  if (!question) return "<Say>Thank you. We have your message and will be in touch.</Say><Hangup/>";
-  return `<Gather input="speech" language="en-GB" speechTimeout="auto" timeout="6" actionOnEmptyResult="true" method="POST" action="/api/voice/answer?step=${step}"><Say voice="alice" language="en-GB">${xml(prefix + question)}</Say></Gather>`;
+  if (!question) return `${buildSpeech("Thank you. We have your message and will be in touch.", voiceId)}<Hangup/>`;
+  return `<Gather input="speech" language="en-GB" speechTimeout="auto" timeout="6" actionOnEmptyResult="true" method="POST" action="/api/voice/answer?step=${step}">${buildSpeech(prefix + question, voiceId)}</Gather>`;
+}
+
+async function fallbackVoiceForCall(callSid: string): Promise<ReturnType<typeof resolveTwilioGatherVoice>> {
+  try {
+    const result = await pool.query<{ realtime_voice: string | null; twilio_voice: string | null }>(
+      `SELECT a.realtime_voice,a.twilio_voice
+         FROM voice_call_sessions s
+         LEFT JOIN assistants a ON a.id=s.assistant_id
+        WHERE s.call_sid=$1 LIMIT 1`,
+      [callSid],
+    );
+    return resolveTwilioGatherVoice(result.rows[0]?.realtime_voice, result.rows[0]?.twilio_voice);
+  } catch (error) {
+    logger.warn({ err: error }, "Could not load saved fallback voice; using UK English default");
+    return resolveTwilioGatherVoice(null);
+  }
 }
 
 async function ensureSession(sid: string, from: string, to: string): Promise<Session> {
@@ -321,28 +430,60 @@ export async function notifyOwner(sid: string): Promise<void> {
   const session = claim.rows[0];
   if (!session) return;
   try {
+    const preferences = await pool.query<{ voice_owner_email_enabled: boolean; voice_notification_email: string | null; email: string | null }>(
+      `SELECT voice_owner_email_enabled,voice_notification_email,email FROM companies WHERE id=$1 LIMIT 1`, [session.company_id],
+    );
+    const prefs = preferences.rows[0];
+    if (!prefs?.voice_owner_email_enabled) {
+      await pool.query("UPDATE voice_call_sessions SET notification_status='disabled',updated_at=now() WHERE call_sid=$1", [sid]);
+      return;
+    }
     const company = session.company_id
       ? await pool.query<{ name: string; email: string | null }>("SELECT name,email FROM companies WHERE id=$1 LIMIT 1", [session.company_id])
       : await pool.query<{ name: string; email: string | null }>("SELECT name,email FROM companies ORDER BY id LIMIT 1");
-    const recipient = company.rows[0]?.email;
+    const recipient = prefs.voice_notification_email ?? prefs.email ?? company.rows[0]?.email;
+    const savedCall = await pool.query<{ notes: string | null }>("SELECT notes FROM calls WHERE id=$1 LIMIT 1", [session.call_id]);
+    const savedSummary = savedCall.rows[0]?.notes?.trim() || summary(session.answers, session.caller_phone);
     const from = process.env.RESEND_FROM_EMAIL;
     const key = process.env.RESEND_API_KEY;
-    if (!recipient || !from || !key) {
+    if (!recipient || !from || !key || !await emailNotificationReady()) {
       await pool.query("UPDATE voice_call_sessions SET notification_status='unconfigured',updated_at=now() WHERE call_sid=$1", [sid]);
+      await recordVoiceDiagnostic({
+        callSid: sid,
+        callId: session.call_id,
+        companyId: session.company_id,
+        eventType: "notification_result",
+        summary: "Owner email notification was not configured.",
+        details: { channel: "email", result: "unconfigured" },
+      });
       return;
     }
-    const urgent = /urgent|danger|sparking|fire|shock|burning|no power/i.test(session.answers.urgency ?? "");
     const result = await new Resend(key).emails.send({
       from: `CREWON <${from}>`,
       to: [recipient],
-      subject: `${urgent ? "URGENT: " : ""}New phone enquiry — ${session.answers.name || session.caller_phone}`,
-      text: `${summary(session.answers, session.caller_phone)}\n\nReview the full call in CREWON.`,
+      subject: `New phone enquiry — ${session.answers.name || session.caller_phone || "Unknown caller"}`,
+      text: `${savedSummary}\n\nReview the full transcript in CREWON Office.`,
     }, { idempotencyKey: `crewon-voice-${sid}` });
-    const status = result.error ? "failed" : "sent";
+    const providerErrorCode = result.error?.statusCode;
+    const status = !result.error ? "sent" : providerErrorCode == null || providerErrorCode >= 500 || providerErrorCode === 408 ? "unknown" : "failed";
     await pool.query("UPDATE voice_call_sessions SET notification_status=$2,updated_at=now() WHERE call_sid=$1", [sid, status]);
+    await recordVoiceDiagnostic({
+      callSid: sid,
+      callId: session.call_id,
+      companyId: session.company_id,
+      eventType: "notification_result",
+      summary: status === "sent" ? "Owner email notification was sent." : "Owner email notification failed.",
+      details: { channel: "email", result: status },
+    });
   } catch (error) {
     logger.error({ err: error, sid }, "Voice enquiry notification failed");
-    await pool.query("UPDATE voice_call_sessions SET notification_status='failed',updated_at=now() WHERE call_sid=$1", [sid]);
+    await pool.query("UPDATE voice_call_sessions SET notification_status='unknown',updated_at=now() WHERE call_sid=$1", [sid]);
+    await recordVoiceDiagnostic({
+      callSid: sid,
+      eventType: "notification_result",
+      summary: "Owner email notification failed.",
+      details: { channel: "email", result: "failed" },
+    });
   }
 }
 
@@ -353,12 +494,27 @@ async function confirmToCaller(sid: string): Promise<void> {
   );
   const session = claim.rows[0];
   if (!session) return;
+  const preferences = await pool.query<{ voice_caller_sms_enabled: boolean }>(
+    "SELECT voice_caller_sms_enabled FROM companies WHERE id=$1 LIMIT 1", [session.company_id],
+  );
+  if (!preferences.rows[0]?.voice_caller_sms_enabled) {
+    await pool.query("UPDATE voice_call_sessions SET customer_confirmation_status='disabled' WHERE call_sid=$1", [sid]);
+    return;
+  }
   const account = process.env.TWILIO_ACCOUNT_SID;
   const from = process.env.TWILIO_SMS_FROM;
   const token = process.env.TWILIO_AUTH_TOKEN;
   // The verified inbound caller number is safer than a speech-recognised number.
-  if (!account || !from || !token || !/^\+\d{8,15}$/.test(session.caller_phone)) {
+  if (!account || !from || !token || !/^\+\d{8,15}$/.test(session.caller_phone) || !await smsNotificationReady()) {
     await pool.query("UPDATE voice_call_sessions SET customer_confirmation_status='unconfigured' WHERE call_sid=$1", [sid]);
+    await recordVoiceDiagnostic({
+      callSid: sid,
+      callId: session.call_id,
+      companyId: session.company_id,
+      eventType: "notification_result",
+      summary: "Caller SMS confirmation was not configured.",
+      details: { channel: "sms", result: "unconfigured" },
+    });
     return;
   }
   try {
@@ -379,21 +535,41 @@ async function confirmToCaller(sid: string): Promise<void> {
       },
       body,
     });
-    await pool.query("UPDATE voice_call_sessions SET customer_confirmation_status=$2 WHERE call_sid=$1", [sid, response.ok ? "sent" : "failed"]);
+    const status = response.ok ? "sent" : response.status >= 500 || response.status === 408 ? "unknown" : "failed";
+    await pool.query("UPDATE voice_call_sessions SET customer_confirmation_status=$2 WHERE call_sid=$1", [sid, status]);
+    await recordVoiceDiagnostic({
+      callSid: sid,
+      callId: session.call_id,
+      companyId: session.company_id,
+      eventType: "notification_result",
+      summary: status === "sent" ? "Caller SMS confirmation was sent." : "Caller SMS confirmation failed.",
+      details: { channel: "sms", result: status },
+    });
   } catch (error) {
     logger.error({ err: error, sid }, "Caller confirmation failed");
-    await pool.query("UPDATE voice_call_sessions SET customer_confirmation_status='failed' WHERE call_sid=$1", [sid]);
+    await pool.query("UPDATE voice_call_sessions SET customer_confirmation_status='unknown' WHERE call_sid=$1", [sid]);
+    await recordVoiceDiagnostic({
+      callSid: sid,
+      callId: session.call_id,
+      companyId: session.company_id,
+      eventType: "notification_result",
+      summary: "Caller SMS confirmation failed.",
+      details: { channel: "sms", result: "failed" },
+    });
   }
 }
 
 async function finish(sid: string): Promise<void> {
   const client = await pool.connect();
   let shouldNotify = false;
+  let diagnosticSession: Session | null = null;
+  let linkedContactId: number | null = null;
   try {
     await client.query("BEGIN");
     const result = await client.query<Session>("SELECT * FROM voice_call_sessions WHERE call_sid=$1 FOR UPDATE", [sid]);
     const session = result.rows[0];
     if (!session || session.completed) { await client.query("COMMIT"); return; }
+    diagnosticSession = session;
     const a = session.answers;
     const phone = callbackNumber(a, session.caller_phone);
     // Serialise matching so two calls from the same number cannot create two contacts.
@@ -408,6 +584,7 @@ async function finish(sid: string): Promise<void> {
         [a.name || "Unknown caller", phone, a.address || null, "Captured by CREWON phone receptionist", session.company_id],
       );
     }
+    linkedContactId = contact.rows[0].id;
     const urgent = /urgent|danger|sparking|fire|shock|burning|no power/i.test(a.urgency ?? "");
     const transcript = questions.flatMap(([field, question], index) => a[field] ? [
       { speaker: "assistant", text: question, timestamp: index * 2 },
@@ -420,8 +597,40 @@ async function finish(sid: string): Promise<void> {
     await client.query("UPDATE voice_call_sessions SET completed=true,updated_at=now() WHERE call_sid=$1", [sid]);
     await client.query("COMMIT");
     shouldNotify = true;
+    await recordVoiceDiagnostic({
+      callSid: sid,
+      callId: session.call_id,
+      companyId: session.company_id,
+      eventType: "transcript_saved",
+      summary: "Fallback receptionist transcript was persisted.",
+      details: { transcriptEntries: transcript.length },
+    });
+    await recordVoiceDiagnostic({
+      callSid: sid,
+      callId: session.call_id,
+      companyId: session.company_id,
+      eventType: "contact_job_linkage",
+      summary: "Fallback receptionist enquiry was linked to a contact.",
+      details: { contactId: linkedContactId, jobId: null, booked: false },
+    });
+    await recordVoiceDiagnostic({
+      callSid: sid,
+      callId: session.call_id,
+      companyId: session.company_id,
+      eventType: "finalisation_succeeded",
+      summary: "Fallback receptionist call finalisation completed.",
+      details: { transcriptEntries: transcript.length },
+    });
   } catch (error) {
     await client.query("ROLLBACK");
+    await recordVoiceDiagnostic({
+      callSid: sid,
+      callId: diagnosticSession?.call_id,
+      companyId: diagnosticSession?.company_id,
+      eventType: "finalisation_failed",
+      summary: "Fallback receptionist call finalisation failed.",
+      details: { stage: "call_finalisation", errorType: error instanceof Error ? error.name.slice(0, 40) : "unknown" },
+    });
     throw error;
   } finally {
     client.release();
@@ -440,7 +649,19 @@ phoneRouter.post("/voice/incoming", async (req, res): Promise<void> => {
 
   try {
     const session = await ensureSession(sid, String(req.body.From ?? ""), String(req.body.To ?? ""));
-    if (session.completed) { twiml(res, "<Say>Thank you. Goodbye.</Say><Hangup/>"); return; }
+    await recordVoiceDiagnostic({
+      callSid: sid,
+      callId: session.call_id,
+      companyId: session.company_id,
+      eventType: "call_received",
+      summary: "Inbound call received and linked to a CREWON assistant.",
+      details: { mode: "incoming_webhook" },
+    });
+    if (session.completed) {
+      const fallbackVoice = await fallbackVoiceForCall(sid);
+      twiml(res, `${buildSpeech("Thank you. Goodbye.", fallbackVoice.voice)}<Hangup/>`);
+      return;
+    }
 
     const realtimeUrl = realtimePhoneStreamUrl();
     const realtimeEnabled =
@@ -450,6 +671,26 @@ phoneRouter.post("/voice/incoming", async (req, res): Promise<void> => {
       Boolean(session.call_id) &&
       Boolean(session.company_id) &&
       Boolean(session.assistant_id);
+    const gatherVoice = realtimeEnabled ? null : await fallbackVoiceForCall(sid);
+    await recordVoiceDiagnostic({
+      callSid: sid,
+      callId: session.call_id,
+      companyId: session.company_id,
+      eventType: "call_routing_selected",
+      summary: realtimeEnabled
+        ? "Inbound call routed to OpenAI Realtime audio."
+        : "Inbound call routed to Twilio Gather using the saved receptionist voice's UK English mapping.",
+      details: realtimeEnabled
+        ? { mode: "realtime", provider: "openai_realtime", model: process.env.OPENAI_REALTIME_MODEL || "gpt-realtime-2.1", voice_selection: "saved_assistant_persona" }
+        : {
+            mode: "gather",
+            provider: "twilio_say",
+            language: "en-GB",
+            twilio_voice: gatherVoice?.voice ?? DEFAULT_TWILIO_VOICE,
+            receptionist_voice: gatherVoice?.personaId ?? "unresolved",
+            voice_selection: gatherVoice?.source ?? "uk_default",
+          },
+    });
 
     if (realtimeEnabled && realtimeUrl && session.call_id && session.company_id && session.assistant_id) {
       await pool.query(
@@ -467,22 +708,38 @@ phoneRouter.post("/voice/incoming", async (req, res): Promise<void> => {
       return;
     }
 
-    // The legacy Gather interview is intentionally disclosed as message-taking:
-    // it does not use the assistant's selected OpenAI Realtime voice.
+    // Gather cannot use OpenAI Realtime voices. It maps the same saved persona
+    // to a documented Twilio Google Chirp 3 en-GB voice instead.
     await pool.query(
       "UPDATE voice_call_sessions SET mode='gather',updated_at=now() WHERE call_sid=$1",
       [sid],
     );
     twiml(
       res,
-      ask(
-        session.step,
-        session.step === 0
-          ? "Thank you for calling. Our live conversational assistant is unavailable, but I can take a message for the team. Please answer a few short questions, starting with your full name. "
-          : "",
-      ),
+      session.step === 0 && await claimCallOpening(sid)
+        ? await (async () => {
+            const greeting = await pool.query<{ business_name: string; agent_name: string | null; saved_greeting: string | null; voice_id: string | null }>(
+              `SELECT c.name AS business_name,a.name AS agent_name,a.greeting AS saved_greeting
+                 FROM companies c LEFT JOIN assistants a ON a.id=$2 AND a.company_id=c.id
+                WHERE c.id=$1 LIMIT 1`,
+              [session.company_id, session.assistant_id],
+            );
+            return buildIncomingVoiceResponse(0, questions[0][1], {
+              businessName: greeting.rows[0]?.business_name,
+              greeting: greeting.rows[0]?.saved_greeting,
+              voiceId: gatherVoice?.voice ?? DEFAULT_TWILIO_VOICE,
+              agentName: greeting.rows[0]?.agent_name,
+            });
+          })()
+        : ask(session.step, "", gatherVoice?.voice ?? DEFAULT_TWILIO_VOICE),
     );
   } catch (error) {
+    await recordVoiceDiagnostic({
+      callSid: sid,
+      eventType: "technical_error",
+      summary: "Inbound call setup failed.",
+      details: { stage: "incoming_webhook", errorType: error instanceof Error ? error.name.slice(0, 40) : "unknown" },
+    });
     logger.error({ err: error }, "Voice incoming failed");
     res.status(500).end();
   }
@@ -498,12 +755,19 @@ phoneRouter.post("/voice/answer", async (req, res): Promise<void> => {
   let nextStep = 0;
   let done = false;
   let prefix = "";
+  let assistantId: number | null = null;
   try {
     await client.query("BEGIN");
     const result = await client.query<Session>("SELECT * FROM voice_call_sessions WHERE call_sid=$1 FOR UPDATE", [sid]);
     const session = result.rows[0];
     if (!session) { await client.query("ROLLBACK"); res.status(404).end(); return; }
-    if (session.completed) { await client.query("COMMIT"); twiml(res, "<Say>Thank you. Goodbye.</Say><Hangup/>"); return; }
+    if (session.completed) {
+      await client.query("COMMIT");
+      const fallbackVoice = await fallbackVoiceForCall(sid);
+      twiml(res, `${buildSpeech("Thank you. Goodbye.", fallbackVoice.voice)}<Hangup/>`);
+      return;
+    }
+    assistantId = session.assistant_id;
     if (session.step === expectedStep) {
       const speech = typeof req.body.SpeechResult === "string" ? req.body.SpeechResult.trim().slice(0, 1000) : "";
       if (speech) {
@@ -536,8 +800,12 @@ phoneRouter.post("/voice/answer", async (req, res): Promise<void> => {
   } finally { client.release(); }
   if (done) {
     try { await finish(sid); } catch (error) { logger.error({ err: error, sid }, "Voice finalisation failed"); res.status(500).end(); return; }
-    twiml(res, "<Say voice=\"alice\" language=\"en-GB\">Thank you. We have your message and the team will be in touch.</Say><Hangup/>");
-  } else twiml(res, ask(nextStep, prefix));
+    const fallbackVoice = await fallbackVoiceForCall(sid);
+    twiml(res, `${buildSpeech("Thank you. We have your message and the team will be in touch.", fallbackVoice.voice)}<Hangup/>`);
+  } else {
+    const fallbackVoice = assistantId ? await fallbackVoiceForCall(sid) : resolveTwilioGatherVoice(null);
+    twiml(res, ask(nextStep, prefix, fallbackVoice.voice));
+  }
 });
 
 // Configure this URL as the Twilio number's status callback (completed event).

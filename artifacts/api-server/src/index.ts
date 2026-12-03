@@ -83,10 +83,12 @@ const MIGRATIONS = [
     completed boolean NOT NULL DEFAULT false,
     notification_status text NOT NULL DEFAULT 'pending',
     customer_confirmation_status text NOT NULL DEFAULT 'pending',
+    opening_greeting_started boolean NOT NULL DEFAULT false,
     created_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now()
   )`,
   `ALTER TABLE voice_call_sessions ADD COLUMN IF NOT EXISTS customer_confirmation_status text NOT NULL DEFAULT 'pending'`,
+  `ALTER TABLE voice_call_sessions ADD COLUMN IF NOT EXISTS opening_greeting_started boolean NOT NULL DEFAULT false`,
   // 008: Multi-company phone routing and additive tenant ownership.
   // Columns stay nullable while legacy data is backfilled; strict tenant auth is
   // a separate release gate before unrelated companies can be onboarded.
@@ -114,6 +116,18 @@ const MIGRATIONS = [
   `CREATE INDEX IF NOT EXISTS calls_company_idx ON calls(company_id)`,
   `CREATE INDEX IF NOT EXISTS contacts_company_phone_idx ON contacts(company_id,phone)`,
   `CREATE INDEX IF NOT EXISTS voice_call_sessions_company_idx ON voice_call_sessions(company_id)`,
+  `CREATE TABLE IF NOT EXISTS voice_call_diagnostics (
+     id bigserial PRIMARY KEY,
+     call_sid text NOT NULL,
+     call_id integer,
+     company_id integer,
+     event_type text NOT NULL,
+     summary text NOT NULL,
+     details jsonb NOT NULL DEFAULT '{}'::jsonb,
+     occurred_at timestamptz NOT NULL DEFAULT now()
+   )`,
+  `CREATE INDEX IF NOT EXISTS voice_call_diagnostics_call_time_idx
+     ON voice_call_diagnostics(call_sid, occurred_at)`,
   // Preserve the current Parsley pilot rows when the new ownership columns appear.
   `UPDATE assistants SET company_id=(SELECT id FROM companies ORDER BY id LIMIT 1)
      WHERE company_id IS NULL AND EXISTS (SELECT 1 FROM companies)`,
@@ -196,6 +210,33 @@ const MIGRATIONS = [
     FROM jobs j JOIN contacts c ON c.id = j.contact_id
     WHERE d.job_id = j.id AND d.client_email IS NULL AND c.email IS NOT NULL
       AND d.delivery_status = 'not_sent'`,
+  // Normalize legacy OpenAI voice IDs to the curated receptionist persona set.
+  `UPDATE assistants
+      SET realtime_voice = CASE lower(realtime_voice)
+        WHEN 'alloy' THEN 'cedar'
+        WHEN 'marin' THEN 'cedar'
+        WHEN 'ballad' THEN 'coral'
+        WHEN 'verse' THEN 'echo'
+        WHEN 'fable' THEN 'sage'
+        WHEN 'nova' THEN 'coral'
+        WHEN 'onyx' THEN 'echo'
+        ELSE 'cedar'
+      END
+    WHERE realtime_voice NOT IN ('cedar','ash','echo','coral','sage','shimmer')`,
+  `UPDATE assistants
+      SET voice = CASE lower(voice)
+        WHEN 'alloy' THEN 'cedar'
+        WHEN 'marin' THEN 'cedar'
+        WHEN 'ballad' THEN 'coral'
+        WHEN 'verse' THEN 'echo'
+        ELSE 'cedar'
+      END
+    WHERE voice NOT IN ('cedar','ash','echo','coral','sage','shimmer')`,
+  `UPDATE assistants
+      SET voice = realtime_voice
+    WHERE type='phone'
+      AND realtime_voice IN ('cedar','ash','echo','coral','sage','shimmer')
+      AND voice IS DISTINCT FROM realtime_voice`,
 ];
 
 async function runMigrations(): Promise<void> {

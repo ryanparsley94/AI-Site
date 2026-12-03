@@ -91,22 +91,22 @@ export default function Landing() {
         <div className="flex items-center gap-2.5 font-bold text-xl">
           <BrandLogo className="h-6 min-[360px]:h-8 sm:h-11 w-auto" />
         </div>
-        <nav className="hidden md:flex gap-8 text-sm font-medium text-white/60">
-          <a href="#features" className="hover:text-white transition-colors">Features</a>
-          <a href="#how-it-works" className="hover:text-white transition-colors">How it Works</a>
-          <a href="#pricing" className="hover:text-white transition-colors">Pricing</a>
-          <a href="#faq" className="hover:text-white transition-colors">FAQ</a>
+        <nav className="hidden md:flex gap-5 text-sm font-medium text-white/60">
+          <a href="#features" className="inline-flex min-h-12 items-center px-1 hover:text-white transition-colors">Features</a>
+          <a href="#how-it-works" className="inline-flex min-h-12 items-center px-1 hover:text-white transition-colors">How it Works</a>
+          <a href="#pricing" className="inline-flex min-h-12 items-center px-1 hover:text-white transition-colors">Pricing</a>
+          <a href="#faq" className="inline-flex min-h-12 items-center px-1 hover:text-white transition-colors">FAQ</a>
         </nav>
         <div className="flex items-center gap-2 md:gap-4">
-          <Link href="/dashboard" className="hidden md:inline text-sm font-medium text-white/70 hover:text-white transition-colors">
+          <Link href="/dashboard" className="hidden md:inline-flex min-h-12 items-center rounded-xl px-3 text-sm font-medium text-white/70 hover:bg-white/10 hover:text-white transition-colors">
             Login
           </Link>
           <Link href="/dashboard">
-            <Button className="font-bold bg-[#36C6D5] hover:bg-[#2fb3c1] text-[#0D171C] border-0">Get Started</Button>
+            <Button className="min-h-12 px-5 font-bold bg-[#36C6D5] hover:bg-[#2fb3c1] text-[#0D171C] border-0">Get Started</Button>
           </Link>
           <button
             type="button"
-            className="md:hidden flex h-11 w-11 items-center justify-center rounded-md text-white/80 hover:bg-white/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#36C6D5]"
+            className="md:hidden flex h-12 w-12 items-center justify-center rounded-xl text-white/80 hover:bg-white/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#36C6D5]"
             aria-label={mobileNavOpen ? "Close navigation menu" : "Open navigation menu"}
             aria-expanded={mobileNavOpen}
             aria-controls="mobile-navigation"
@@ -128,11 +128,11 @@ export default function Landing() {
               }
             }}
           >
-            <a href="#features" onClick={handleMobileNavClick} className="block rounded-md px-3 py-3 hover:bg-white/10 hover:text-white">Features</a>
-            <a href="#how-it-works" onClick={handleMobileNavClick} className="block rounded-md px-3 py-3 hover:bg-white/10 hover:text-white">How it Works</a>
-            <a href="#pricing" onClick={handleMobileNavClick} className="block rounded-md px-3 py-3 hover:bg-white/10 hover:text-white">Pricing</a>
-            <a href="#faq" onClick={handleMobileNavClick} className="block rounded-md px-3 py-3 hover:bg-white/10 hover:text-white">FAQ</a>
-            <Link href="/dashboard" className="block rounded-md px-3 py-3 hover:bg-white/10 hover:text-white">Login</Link>
+            <a href="#features" onClick={handleMobileNavClick} className="flex min-h-12 items-center rounded-xl px-4 hover:bg-white/10 hover:text-white">Features</a>
+            <a href="#how-it-works" onClick={handleMobileNavClick} className="flex min-h-12 items-center rounded-xl px-4 hover:bg-white/10 hover:text-white">How it Works</a>
+            <a href="#pricing" onClick={handleMobileNavClick} className="flex min-h-12 items-center rounded-xl px-4 hover:bg-white/10 hover:text-white">Pricing</a>
+            <a href="#faq" onClick={handleMobileNavClick} className="flex min-h-12 items-center rounded-xl px-4 hover:bg-white/10 hover:text-white">FAQ</a>
+            <Link href="/dashboard" className="flex min-h-12 items-center rounded-xl px-4 hover:bg-white/10 hover:text-white">Login</Link>
           </nav>
         )}
       </header>
@@ -145,14 +145,14 @@ export default function Landing() {
             <img
               src="/hero-tradesperson.jpg"
               alt="Tradesperson taking a call on site"
-              className="w-full h-full object-cover object-center"
+              className="w-full h-full object-cover object-center md:object-contain md:object-right"
             />
             {/* Gradient overlays for readability */}
             <div className="absolute inset-0 bg-gradient-to-r from-[#0D171C] via-[#0D171C]/80 to-[#0D171C]/30" />
             <div className="absolute inset-0 bg-gradient-to-t from-[#0D171C] via-transparent to-transparent" />
           </div>
 
-          <div className="relative z-10 w-full max-w-7xl mx-auto px-6 py-14 md:py-24 grid md:grid-cols-2 gap-12 items-center">
+          <div className="relative z-10 w-full max-w-7xl mx-auto px-6 py-14 md:py-24 grid xl:grid-cols-2 gap-8 xl:gap-12 items-center">
             {/* Left — copy */}
             <div className="space-y-8">
               <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#36C6D5]/15 text-[#36C6D5] text-sm font-semibold border border-[#36C6D5]/30">
@@ -196,7 +196,7 @@ export default function Landing() {
             </div>
 
             {/* Right — AI chat demo card */}
-            <div className="relative hidden md:block">
+            <div className="relative hidden xl:block">
               <div className="relative bg-[#203038]/90 backdrop-blur-md border border-white/10 rounded-2xl shadow-2xl overflow-hidden">
                 <div className="bg-[#0D171C] px-5 py-3.5 flex items-center gap-3 border-b border-white/10">
                   <div className="flex gap-1.5">
@@ -309,16 +309,16 @@ export default function Landing() {
         </section>
 
         {/* Photo break — electrician on site */}
-        <section className="relative h-72 md:h-96 overflow-hidden">
+        <section className="relative h-72 bg-[#0D171C] md:h-[28rem] lg:h-[34rem] overflow-hidden">
           <img
             src="/hero-electrician.jpg"
             alt="Electrician on site handling a call"
-            className="w-full h-full object-cover object-top"
+            className="absolute inset-0 w-full h-full object-cover object-top md:inset-y-0 md:left-auto md:right-0 md:w-[min(48vw,35rem)] md:object-contain md:object-right"
           />
           <div className="absolute inset-0 bg-gradient-to-r from-[#0D171C] via-[#0D171C]/60 to-transparent" />
           <div className="absolute inset-0 flex items-center">
             <div className="max-w-7xl mx-auto px-6">
-              <p className="text-2xl md:text-3xl font-extrabold text-white max-w-md leading-snug">
+              <p className="text-2xl md:text-3xl font-extrabold text-white max-w-md md:max-w-[40%] leading-snug">
                 Out on the tools. Still on the call.
               </p>
             </div>

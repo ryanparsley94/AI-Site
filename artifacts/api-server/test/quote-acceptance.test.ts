@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { test, before, after } from "node:test";
 import express from "express";
 import { eq, inArray } from "drizzle-orm";
-import { db, quotesTable, jobsTable, invoicesTable, companiesTable, pool } from "@workspace/db";
-import { blankQuoteWorkflow } from "@workspace/api-zod";
+import { db, quotesTable, quoteVersionsTable, invoicesTable, jobsTable, companiesTable, pool } from "@workspace/db";
+import { blankQuoteWorkflow, calculateQuote } from "@workspace/api-zod";
 import { financialFields } from "../src/lib/quote-workflow";
 import { quoteSharingRouter, publicQuoteRouter } from "../src/routes/quote-acceptance";
 import quotesRouter from "../src/routes/quotes";
@@ -58,10 +58,18 @@ const origin = () => `http://127.0.0.1:${(server.address() as { port: number }).
 after(async () => {
   try {
     if (fictionalCompanyId !== null) {
-      // Conversion creates linked records, which must be removed before quotes and company.
+      const quoteRows = ids.length
+        ? await db.select({ jobId: quotesTable.jobId }).from(quotesTable).where(inArray(quotesTable.id, ids))
+        : [];
+      const linkedJobIds = quoteRows.flatMap(row => row.jobId === null ? [] : [row.jobId]);
       if (invoiceIds.length) await db.delete(invoicesTable).where(inArray(invoicesTable.id, invoiceIds));
-      if (jobIds.length) await db.delete(jobsTable).where(inArray(jobsTable.id, jobIds));
-      if (ids.length) await db.delete(quotesTable).where(inArray(quotesTable.id, ids));
+      if (ids.length) {
+        await db.delete(invoicesTable).where(inArray(invoicesTable.quoteId, ids));
+        await db.delete(quoteVersionsTable).where(inArray(quoteVersionsTable.quoteId, ids));
+        await db.delete(quotesTable).where(inArray(quotesTable.id, ids));
+      }
+      const allJobIds = [...new Set([...jobIds, ...linkedJobIds])];
+      if (allJobIds.length) await db.delete(jobsTable).where(inArray(jobsTable.id, allJobIds));
       await db.delete(companiesTable).where(eq(companiesTable.id, fictionalCompanyId));
     }
   } finally {
@@ -278,4 +286,81 @@ test("Declines record one immutable decision, keep GET read-only, and expose fai
   assert.equal(retry.status, 200);
   assert.equal(retry.body.responseNotificationStatus, "failed");
   assert.equal((retry.body.responseHistory as unknown[]).length, 1);
+});
+
+test("stale writes conflict and accepted quote conversion preserves penny totals without duplicates", async () => {
+  const w = blankQuoteWorkflow();
+  Object.assign(w, {
+    customerName: "Disposable conversion fixture",
+    customerPhone: "020 0000 0000",
+    siteAddress: "1 Disposable Test Road",
+    scope: "Test conversion only",
+    paymentTerms: "Balance due on completion",
+    validUntil: "2099-12-31",
+  });
+  w.sections = [{ id: "test-work", title: "Penny test lines", items: [
+    { id: "materials-1", type: "materials", description: "Fixture material", quantity: 3, unit: "each", costPrice: 0.12, sellPrice: 0.335, source: "Private supplier" },
+    { id: "labour-1", type: "labour", description: "Fixture labour", quantity: 1.5, unit: "hours", costPrice: 3.01, sellPrice: 12.345 },
+    { id: "other-1", type: "other", description: "Fixture allowance", quantity: 2.25, unit: "item", costPrice: 0.04, sellPrice: 0.111 },
+  ] }];
+  w.deposit = { mode: "percentage", value: 25 };
+  const totals = calculateQuote(w);
+  assert.deepEqual(totals.lines.map(line => line.total), [1.02, 18.53, 0.25]);
+  assert.equal(totals.subtotal, 19.8);
+  assert.equal(totals.vatAmount, 3.96);
+  assert.equal(totals.total, 23.76);
+  assert.equal(totals.depositAmount, 5.94);
+  assert.equal(totals.balance, 17.82);
+
+  const [q] = await db.insert(quotesTable).values({
+    title: "Disposable conversion fixture", status: "accepted", revision: 7,
+    workflow: w, ...financialFields(w),
+  }).returning();
+  ids.push(q.id);
+
+  const stale = await request(`/quotes/${q.id}`, "PATCH", {
+    title: "Must not overwrite", revision: 6,
+  });
+  assert.equal(stale.status, 409);
+  const acceptedEdit = await request(`/quotes/${q.id}`, "PATCH", {
+    title: "Accepted quote must stay fixed", revision: 7,
+  });
+  assert.equal(acceptedEdit.status, 409);
+  const [unchanged] = await db.select().from(quotesTable).where(eq(quotesTable.id, q.id));
+  assert.equal(unchanged.title, "Disposable conversion fixture");
+  assert.equal(unchanged.revision, 7);
+
+  const [firstInvoice, retryInvoice] = await Promise.all([
+    request(`/quotes/${q.id}/convert-invoice`, "POST", {}),
+    request(`/quotes/${q.id}/convert-invoice`, "POST", {}),
+  ]);
+  assert.equal(firstInvoice.status, 200);
+  assert.equal(retryInvoice.status, 200);
+  assert.equal(firstInvoice.body.id, retryInvoice.body.id);
+  assert.equal(firstInvoice.body.subtotal, 19.8);
+  assert.equal(firstInvoice.body.vatAmount, 3.96);
+  assert.equal(firstInvoice.body.total, 23.76);
+  assert.deepEqual(firstInvoice.body.lineItems.map((line: { total: number }) => line.total), [1.02, 18.53, 0.25]);
+  assert.ok(firstInvoice.body.notes.includes("Deposit requested: £5.94"));
+  assert.ok(!JSON.stringify(firstInvoice.body).includes("Private supplier"));
+  const linkedInvoices = await db.select({ id: invoicesTable.id })
+    .from(invoicesTable).where(eq(invoicesTable.quoteId, q.id));
+  assert.equal(linkedInvoices.length, 1);
+
+  const jobBody = { scheduledAt: "2099-06-01T09:00:00.000Z" };
+  const [firstJob, retryJob] = await Promise.all([
+    request(`/quotes/${q.id}/convert-job`, "POST", jobBody),
+    request(`/quotes/${q.id}/convert-job`, "POST", jobBody),
+  ]);
+  assert.equal(firstJob.status, 200);
+  assert.equal(retryJob.status, 200);
+  assert.equal(firstJob.body.id, retryJob.body.id);
+  assert.equal(firstJob.body.estimatedValue, 23.76);
+  const [savedQuote] = await db.select().from(quotesTable).where(eq(quotesTable.id, q.id));
+  assert.equal(savedQuote.jobId, firstJob.body.id);
+  const [linkedInvoice] = await db.select().from(invoicesTable).where(eq(invoicesTable.quoteId, q.id));
+  assert.equal(linkedInvoice.jobId, firstJob.body.id);
+  const linkedJobs = await db.select({ id: jobsTable.id }).from(jobsTable)
+    .where(eq(jobsTable.id, firstJob.body.id));
+  assert.equal(linkedJobs.length, 1);
 });

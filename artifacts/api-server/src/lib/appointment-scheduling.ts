@@ -1,5 +1,5 @@
 import { pool } from "@workspace/db";
-import { createCalendarEvent } from "./google-calendar";
+import { createCalendarEvent, getCalendarBusyIntervals } from "./google-calendar";
 import { logger } from "./logger";
 
 export type AppointmentSlot = {
@@ -97,12 +97,6 @@ function timeMinutes(value: string): number {
   const hour = Number(match[1]);
   const minute = Number(match[2]);
   return hour <= 23 && minute <= 59 ? hour * 60 + minute : -1;
-}
-
-function weekdayFor(date: Date, timeZone: string): number {
-  const name = new Intl.DateTimeFormat("en-GB", { timeZone, weekday: "short" })
-    .format(date).slice(0, 3).toLowerCase();
-  return ({ sun: 7, mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6 } as Record<string, number>)[name] ?? 0;
 }
 
 async function bookingHours(companyId: number): Promise<BookingHours[]> {
@@ -208,14 +202,10 @@ export async function getAvailableAppointmentSlots(
   const timeZone = await companyTimeZone(companyId);
   const hours = await bookingHours(companyId);
   if (!hours.length) return [];
-  const todayHours = hours.find((row) => row.day_of_week === weekdayFor(new Date(), timeZone));
-  if (!todayHours) return [];
-  const now = new Date();
-  const localTime = new Intl.DateTimeFormat("en-GB", {
-    timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23",
-  }).format(now);
-  const currentMinute = timeMinutes(localTime);
-  if (currentMinute < timeMinutes(todayHours.open_time) || currentMinute >= timeMinutes(todayHours.close_time)) return [];
+  // The receptionist can take bookings 24/7. Booking hours define when
+  // appointments may occur, not when callers are allowed to book them.
+  // buildCandidateSlots() already skips past times and rolls forward across
+  // closed days, so always offer the next future bookable slots.
   const candidates = buildCandidateSlots(timeZone, hours);
   if (!candidates.length) return [];
 
@@ -223,12 +213,22 @@ export async function getAvailableAppointmentSlots(
   const windowEnd = new Date(
     new Date(candidates[candidates.length - 1].iso).getTime() + CONFLICT_WINDOW_MS,
   );
-  const booked = await occupiedTimes(companyId, windowStart, windowEnd);
+  const [booked, calendarBusy] = await Promise.all([
+    occupiedTimes(companyId, windowStart, windowEnd),
+    getCalendarBusyIntervals(windowStart, windowEnd),
+  ]);
 
   return candidates
     .filter((slot) => {
       const t = new Date(slot.iso).getTime();
-      return !booked.some((existing) => Math.abs(existing - t) < CONFLICT_WINDOW_MS);
+      const slotEnd = t + SLOT_DURATION_MINUTES * 60 * 1000;
+      const clashesWithCrewonJob = booked.some(
+        (existing) => Math.abs(existing - t) < CONFLICT_WINDOW_MS,
+      );
+      const clashesWithGoogleCalendar = calendarBusy.some(
+        (event) => t < event.endMs && slotEnd > event.startMs,
+      );
+      return !clashesWithCrewonJob && !clashesWithGoogleCalendar;
     })
     .slice(0, Math.max(1, Math.min(limit, 10)));
 }

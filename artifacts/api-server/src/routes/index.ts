@@ -25,6 +25,8 @@ import businessSetupRouter from "./business-setup";
 import voiceRouter, { phoneRouter } from "./voice";
 import { adminOnly } from "../lib/adminAuth";
 import publicDemoRouter from "./public-demo";
+import telephonyRouter from "./telephony";
+import notificationsRouter from "./notifications";
 
 const router: IRouter = Router();
 
@@ -54,6 +56,7 @@ router.use(assistantsRouter);
 router.use(contactsRouter);
 router.use(jobsRouter);
 router.use(callsRouter);
+router.use(notificationsRouter);
 router.use(quotesRouter);
 router.use(quoteSharingRouter);
 router.use(invoicesRouter);
@@ -67,6 +70,7 @@ router.use(pilotRouter);
 router.use(importsRouter);
 router.use(billingRouter);
 router.use(businessSetupRouter);
+router.use(telephonyRouter);
 router.use(voiceRouter);
 
 export default router;

@@ -1,6 +1,9 @@
 import { Resend } from "resend";
 import { pool } from "@workspace/db";
 import { logger } from "./logger";
+import { recordVoiceDiagnostic } from "./voice-diagnostics";
+import { emailNotificationReady, smsNotificationReady } from "./notification-readiness";
+import { z } from "zod";
 
 export type PhoneTranscriptEntry = {
   speaker: "caller" | "assistant";
@@ -8,16 +11,18 @@ export type PhoneTranscriptEntry = {
   timestamp: number;
 };
 
-type ExtractedEnquiry = {
-  name: string | null;
-  callbackPhone: string | null;
-  work: string | null;
-  address: string | null;
-  urgency: "emergency" | "urgent" | "routine" | "unknown";
-  availability: string | null;
-  summary: string;
-  safetyConcern: boolean;
-};
+const extractedEnquirySchema = z.object({
+  name: z.string().max(500).nullable(),
+  callbackPhone: z.string().max(100).nullable(),
+  work: z.string().max(5000).nullable(),
+  address: z.string().max(2000).nullable(),
+  urgency: z.enum(["emergency", "urgent", "routine", "unknown"]),
+  availability: z.string().max(2000).nullable(),
+  summary: z.string().trim().min(1).max(5000),
+  safetyConcern: z.boolean(),
+}).strict();
+
+type ExtractedEnquiry = z.infer<typeof extractedEnquirySchema>;
 
 type FinaliseInput = {
   callSid: string;
@@ -65,6 +70,7 @@ async function extractEnquiry(transcript: PhoneTranscriptEntry[]): Promise<Extra
   try {
     const response = await fetch("https://api.openai.com/v1/chat/completions", {
       method: "POST",
+      signal: AbortSignal.timeout(15_000),
       headers: {
         Authorization: `Bearer ${process.env.OPENAI_API_KEY}`,
         "Content-Type": "application/json",
@@ -126,7 +132,7 @@ async function extractEnquiry(transcript: PhoneTranscriptEntry[]): Promise<Extra
     };
     const raw = json.choices?.[0]?.message?.content;
     if (!raw) throw new Error("Post-call extraction returned no content");
-    return JSON.parse(raw) as ExtractedEnquiry;
+    return extractedEnquirySchema.parse(JSON.parse(raw));
   } catch (error) {
     logger.warn({ err: error }, "Post-call extraction failed; raw transcript preserved");
     return fallbackExtraction(transcript);
@@ -176,45 +182,60 @@ async function notifyOwner(
   if (!claim.rows[0]) return;
 
   try {
-    const company = await pool.query<{ name: string; email: string | null }>(
-      "SELECT name,email FROM companies WHERE id=$1 LIMIT 1",
+    const company = await pool.query<{ name: string; email: string | null; voice_notification_email: string | null; voice_owner_email_enabled: boolean }>(
+      "SELECT name,email,voice_notification_email,voice_owner_email_enabled FROM companies WHERE id=$1 LIMIT 1",
       [companyId],
     );
-    const recipient = company.rows[0]?.email;
+    if (!company.rows[0]?.voice_owner_email_enabled) {
+      await pool.query("UPDATE voice_call_sessions SET notification_status='disabled',updated_at=now() WHERE call_sid=$1", [callSid]);
+      return;
+    }
+    const recipient = company.rows[0]?.voice_notification_email ?? company.rows[0]?.email;
     const from = process.env.RESEND_FROM_EMAIL;
     const key = process.env.RESEND_API_KEY;
 
-    if (!recipient || !from || !key) {
+    if (!recipient || !from || !key || !await emailNotificationReady()) {
       await pool.query(
         `UPDATE voice_call_sessions
             SET notification_status='unconfigured',updated_at=now()
           WHERE call_sid=$1`,
         [callSid],
       );
+      await recordVoiceDiagnostic({
+        callSid,
+        companyId,
+        eventType: "notification_result",
+        summary: "Owner notification was not configured.",
+        details: { channel: "email", result: "unconfigured" },
+      });
       return;
     }
-
-    const urgent =
-      enquiry.safetyConcern ||
-      enquiry.urgency === "emergency" ||
-      enquiry.urgency === "urgent";
 
     const result = await new Resend(key).emails.send(
       {
         from: `CREWON <${from}>`,
         to: [recipient],
-        subject: `${urgent ? "URGENT: " : ""}New phone enquiry — ${enquiry.name || verifiedInboundNumber || "Unknown caller"}`,
-        text: `${notesFor(enquiry, verifiedInboundNumber)}\n\nReview the full transcript in CREWON.`,
+        subject: `New phone enquiry — ${enquiry.name || verifiedInboundNumber || "Unknown caller"}`,
+        text: `${notesFor(enquiry, verifiedInboundNumber)}\n\nReview the full transcript in CREWON Office.`,
       },
-      { idempotencyKey: `crewon-realtime-${callSid}` },
+      { idempotencyKey: `crewon-voice-${callSid}` },
     );
 
+    const emailErrorCode = result.error?.statusCode;
+    const emailStatus = !result.error ? "sent" : emailErrorCode == null || emailErrorCode >= 500 || emailErrorCode === 408 ? "unknown" : "failed";
     await pool.query(
       `UPDATE voice_call_sessions
           SET notification_status=$2,updated_at=now()
         WHERE call_sid=$1`,
-      [callSid, result.error ? "failed" : "sent"],
+      [callSid, emailStatus],
     );
+    await recordVoiceDiagnostic({
+      callSid,
+      companyId,
+      eventType: "notification_result",
+      summary: emailStatus === "sent" ? "Owner email notification was sent." : emailStatus === "unknown" ? "Owner email acceptance could not be confirmed." : "Owner email notification failed.",
+      details: { channel: "email", result: emailStatus },
+    });
   } catch (error) {
     logger.error({ err: error, callSid }, "Realtime owner notification failed");
     await pool
@@ -225,6 +246,13 @@ async function notifyOwner(
         [callSid],
       )
       .catch(() => undefined);
+    await recordVoiceDiagnostic({
+      callSid,
+      companyId,
+      eventType: "notification_result",
+      summary: "Owner email notification failed.",
+      details: { channel: "email", result: "failed" },
+    });
   }
 }
 
@@ -243,17 +271,31 @@ async function confirmCaller(
   if (!claim.rows[0]) return;
 
   const to = e164ish(verifiedInboundNumber);
+  const preferences = await pool.query<{ voice_caller_sms_enabled: boolean }>(
+    "SELECT voice_caller_sms_enabled FROM companies WHERE id=$1 LIMIT 1", [companyId],
+  );
+  if (!preferences.rows[0]?.voice_caller_sms_enabled) {
+    await pool.query("UPDATE voice_call_sessions SET customer_confirmation_status='disabled',updated_at=now() WHERE call_sid=$1", [callSid]);
+    return;
+  }
   const account = process.env.TWILIO_ACCOUNT_SID;
   const from = process.env.TWILIO_SMS_FROM;
   const token = process.env.TWILIO_AUTH_TOKEN;
 
-  if (!to || !account || !from || !token) {
+  if (!to || !account || !from || !token || !await smsNotificationReady()) {
     await pool.query(
       `UPDATE voice_call_sessions
           SET customer_confirmation_status='unconfigured',updated_at=now()
         WHERE call_sid=$1`,
       [callSid],
     );
+    await recordVoiceDiagnostic({
+      callSid,
+      companyId,
+      eventType: "notification_result",
+      summary: "Caller SMS confirmation was not configured.",
+      details: { channel: "sms", result: "unconfigured" },
+    });
     return;
   }
 
@@ -281,12 +323,20 @@ async function confirmCaller(
       },
     );
 
+    const smsStatus = response.ok ? "sent" : response.status >= 500 || response.status === 408 ? "unknown" : "failed";
     await pool.query(
       `UPDATE voice_call_sessions
           SET customer_confirmation_status=$2,updated_at=now()
         WHERE call_sid=$1`,
-      [callSid, response.ok ? "sent" : "failed"],
+      [callSid, smsStatus],
     );
+    await recordVoiceDiagnostic({
+      callSid,
+      companyId,
+      eventType: "notification_result",
+      summary: response.ok ? "Caller SMS confirmation was sent." : smsStatus === "unknown" ? "Caller SMS acceptance could not be confirmed." : "Caller SMS confirmation failed.",
+      details: { channel: "sms", result: smsStatus },
+    });
   } catch (error) {
     logger.error({ err: error, callSid }, "Realtime caller confirmation failed");
     await pool
@@ -297,42 +347,79 @@ async function confirmCaller(
         [callSid],
       )
       .catch(() => undefined);
+    await recordVoiceDiagnostic({
+      callSid,
+      companyId,
+      eventType: "notification_result",
+      summary: "Caller SMS confirmation failed.",
+      details: { channel: "sms", result: "failed" },
+    });
   }
 }
 
 export async function finaliseRealtimeEnquiry(input: FinaliseInput): Promise<void> {
-  const sessionResult = await pool.query<{
-    caller_phone: string;
-    completed: boolean;
-  }>(
-    "SELECT caller_phone,completed FROM voice_call_sessions WHERE call_sid=$1 LIMIT 1",
-    [input.callSid],
-  );
-  const session = sessionResult.rows[0];
+  // Stream parameters alone are not an ownership boundary. Require the durable
+  // session, call and assistant to agree before reading a caller or writing CRM.
+  const capture = await pool.connect();
+  let session: { caller_phone: string; completed: boolean } | undefined;
+  try {
+    await capture.query("BEGIN");
+    const sessionResult = await capture.query<{
+      caller_phone: string;
+      completed: boolean;
+    }>(
+      `SELECT s.caller_phone,s.completed
+         FROM voice_call_sessions s
+         JOIN calls c ON c.id=s.call_id AND c.company_id=s.company_id
+         JOIN assistants a ON a.id=s.assistant_id AND a.company_id=s.company_id
+        WHERE s.call_sid=$1 AND s.company_id=$2 AND s.call_id=$3 AND s.assistant_id=$4
+        FOR UPDATE OF s,c`,
+      [input.callSid, input.companyId, input.callId, input.assistantId],
+    );
+    session = sessionResult.rows[0];
+    // Keep the raw enquiry visible even if extraction stalls or finalisation is
+    // interrupted. Locking also prevents a late retry overwriting a completed call.
+    if (session && !session.completed) {
+      await capture.query(
+        `UPDATE calls SET transcript=$3::jsonb,duration=$4,updated_at=now()
+          WHERE id=$1 AND company_id=$2`,
+        [input.callId, input.companyId, JSON.stringify(input.transcript), input.durationSeconds],
+      );
+    }
+    await capture.query("COMMIT");
+  } catch (error) {
+    await capture.query("ROLLBACK");
+    throw error;
+  } finally {
+    capture.release();
+  }
   if (!session || session.completed) return;
 
   const enquiry = await extractEnquiry(input.transcript);
   const verifiedInboundNumber = e164ish(session.caller_phone) ?? session.caller_phone;
   const primaryPhone =
     e164ish(session.caller_phone) ??
-    e164ish(enquiry.callbackPhone) ??
-    (session.caller_phone.trim() || "") ??
-    "";
+    e164ish(enquiry.callbackPhone) ?? "";
 
   const client = await pool.connect();
   let shouldNotify = false;
+  let contactId: number | null = null;
+  let linkedJobId: number | null = null;
   try {
     await client.query("BEGIN");
     const locked = await client.query<{ completed: boolean }>(
-      "SELECT completed FROM voice_call_sessions WHERE call_sid=$1 FOR UPDATE",
-      [input.callSid],
+      `SELECT s.completed FROM voice_call_sessions s
+         JOIN calls c ON c.id=s.call_id AND c.company_id=s.company_id
+         JOIN assistants a ON a.id=s.assistant_id AND a.company_id=s.company_id
+        WHERE s.call_sid=$1 AND s.company_id=$2 AND s.call_id=$3 AND s.assistant_id=$4
+        FOR UPDATE OF s,c`,
+      [input.callSid, input.companyId, input.callId, input.assistantId],
     );
     if (!locked.rows[0] || locked.rows[0].completed) {
       await client.query("COMMIT");
       return;
     }
 
-    let contactId: number | null = null;
     if (primaryPhone) {
       await client.query(
         "SELECT pg_advisory_xact_lock(hashtext($1))",
@@ -393,11 +480,11 @@ export async function finaliseRealtimeEnquiry(input: FinaliseInput): Promise<voi
       [input.callId, input.companyId],
     );
     const hasBookedJob = linkedCall.rows[0]?.job_id != null;
+    linkedJobId = linkedCall.rows[0]?.job_id ?? null;
 
     await client.query(
       `UPDATE calls
-          SET company_id=$2,
-              caller_name=$3,
+          SET caller_name=$3,
               caller_phone=$4,
               contact_id=$5,
                status=CASE WHEN job_id IS NOT NULL THEN status ELSE 'unresolved' END,
@@ -406,7 +493,7 @@ export async function finaliseRealtimeEnquiry(input: FinaliseInput): Promise<voi
               transcript=$8::jsonb,
               duration=$9,
               updated_at=now()
-        WHERE id=$1`,
+        WHERE id=$1 AND company_id=$2`,
       [
         input.callId,
         input.companyId,
@@ -461,6 +548,14 @@ export async function finaliseRealtimeEnquiry(input: FinaliseInput): Promise<voi
 
     await client.query("COMMIT");
     shouldNotify = true;
+    await recordVoiceDiagnostic({
+      callSid: input.callSid,
+      callId: input.callId,
+      companyId: input.companyId,
+      eventType: "contact_job_linkage",
+      summary: "Call contact and booking linkage was finalized.",
+      details: { contactId, jobId: linkedJobId, booked: hasBookedJob },
+    });
   } catch (error) {
     await client.query("ROLLBACK");
     throw error;

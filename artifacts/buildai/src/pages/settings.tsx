@@ -13,7 +13,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import {
   Save, Building2, Code2, RefreshCw, Copy, Check, MessageSquare,
   ExternalLink, Lock, Calendar, BookOpen, Link2, CheckCircle2,
-  XCircle, Loader2, PlugZap, Bell, Palette, FileImage, FileText,
+  XCircle, Loader2, PlugZap, Bell, Palette, FileImage, FileText, Play, Mic2,
 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 
@@ -191,11 +191,231 @@ function IntegrationsTab() {
 
 // ── Main Settings page ────────────────────────────────────────────────────────
 
+type EssexPreview = {
+  id: string;
+  audioBase64: string;
+  mediaType: string;
+  durationSeconds: number | null;
+  verified: false;
+  liveEnabled: false;
+};
+
+function EssexVoiceLab({
+  adminAuthenticated,
+  onUnlock,
+}: {
+  adminAuthenticated: boolean | null;
+  onUnlock: () => void;
+}) {
+  const [providerConfigured, setProviderConfigured] = useState<boolean | null>(null);
+  const [previews, setPreviews] = useState<EssexPreview[]>([]);
+  const [previewText, setPreviewText] = useState("");
+  const [warning, setWarning] = useState("");
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    if (adminAuthenticated !== true) return;
+    let cancelled = false;
+    fetch(getApiBase() + "/voice/essex-design/status", { credentials: "include" })
+      .then(async (res) => {
+        if (!res.ok) throw new Error("Could not check voice-provider setup.");
+        return res.json() as Promise<{ configured: boolean }>;
+      })
+      .then((data) => { if (!cancelled) setProviderConfigured(data.configured); })
+      .catch((err) => { if (!cancelled) setError(err instanceof Error ? err.message : "Could not check voice-provider setup."); });
+    return () => { cancelled = true; };
+  }, [adminAuthenticated]);
+
+  const generatePreviews = async () => {
+    setLoading(true);
+    setError("");
+    setPreviews([]);
+    try {
+      const res = await fetch(getApiBase() + "/voice/essex-design", {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      const data = await res.json() as {
+        error?: string;
+        warning?: string;
+        text?: string;
+        previews?: EssexPreview[];
+      };
+      if (!res.ok) throw new Error(data.error || "Could not generate voice samples.");
+      setPreviews(data.previews ?? []);
+      setPreviewText(data.text ?? "");
+      setWarning(data.warning ?? "Samples are unverified and are not connected to live calls.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not generate voice samples.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <Card>
+      <CardHeader>
+        <div className="flex items-start gap-3">
+          <div className="rounded-lg bg-primary/10 p-2 text-primary"><Mic2 size={22} /></div>
+          <div>
+            <CardTitle>Essex Voice Lab</CardTitle>
+            <CardDescription>
+              Admin-only audition of real ElevenLabs Voice Design samples. This does not alter the saved receptionist or route live calls.
+            </CardDescription>
+          </div>
+        </div>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        {adminAuthenticated === null && <p className="text-sm text-muted-foreground">Checking admin access…</p>}
+        {adminAuthenticated === false && (
+          <div className="rounded-lg border bg-muted/30 p-4">
+            <p className="text-sm font-medium">Admin authentication required</p>
+            <p className="mt-1 text-xs text-muted-foreground">Voice generation is protected by the server-side admin session.</p>
+            <Button variant="outline" className="mt-3" onClick={onUnlock}>Unlock admin settings</Button>
+          </div>
+        )}
+        {adminAuthenticated === true && (
+          <>
+            <div className="rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">
+              <p className="font-semibold">Candidates are unverified</p>
+              <p className="mt-1 text-xs leading-relaxed">
+                Voice Design can attempt the requested Essex accent, but generation is not proof of accent. Ryan must audition and approve a sample. There is deliberately no activation control here.
+              </p>
+            </div>
+            {providerConfigured === false && (
+              <div role="status" className="rounded-lg border p-4 text-sm">
+                <p className="font-medium">ElevenLabs is not configured</p>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  Requires an ElevenLabs account with Voice Design/API access and the server secret <code>ELEVENLABS_API_KEY</code>. Add it through Replit Secrets; do not paste keys here. No live-call settings are affected.
+                </p>
+              </div>
+            )}
+            {providerConfigured === true && (
+              <Button onClick={generatePreviews} disabled={loading} className="gap-2">
+                {loading ? <Loader2 size={16} className="animate-spin" /> : <Play size={16} />}
+                {loading ? "Generating unverified samples…" : "Generate 3 Essex voice candidates"}
+              </Button>
+            )}
+            {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+            {warning && <p role="status" className="text-sm text-amber-800">{warning}</p>}
+            {previews.length > 0 && (
+              <div className="space-y-3">
+                {previews.map((preview, index) => (
+                  <div key={preview.id} className="rounded-lg border p-4">
+                    <div className="mb-2 flex items-center justify-between gap-3">
+                      <p className="font-medium">Candidate {index + 1}</p>
+                      <span className="rounded-full border px-2 py-0.5 text-xs text-amber-800">Unverified · audition only</span>
+                    </div>
+                    <audio controls preload="none" className="w-full" aria-label={`Unverified Essex voice candidate ${index + 1}`}
+                      src={`data:${preview.mediaType};base64,${preview.audioBase64}`} />
+                    {preview.durationSeconds !== null && (
+                      <p className="mt-1 text-xs text-muted-foreground">{preview.durationSeconds.toFixed(1)} seconds</p>
+                    )}
+                  </div>
+                ))}
+                <p className="text-xs text-muted-foreground">Sample script: “{previewText}”</p>
+              </div>
+            )}
+          </>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+function NotificationsSettings() {
+  const [state, setState] = useState({
+    destination: "",
+    internalOwnerEmail: "",
+    ownerEmailEnabled: false,
+    callerSmsEnabled: false,
+    emailReady: false,
+    smsReady: false,
+    emailSenderConfigured: false,
+    smsSenderConfigured: false,
+  });
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState("");
+  const load = useCallback(async () => {
+    try {
+      const response = await fetch(`${getApiBase()}/notifications/settings`, { credentials: "include" });
+      if (!response.ok) throw new Error("Could not load notification settings.");
+      const payload = await response.json();
+      setState(current => ({ ...current, ...payload }));
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Could not load notification settings.");
+    } finally { setLoading(false); }
+  }, []);
+  useEffect(() => { void load(); }, [load]);
+  const save = async () => {
+    setSaving(true); setMessage("");
+    try {
+      const response = await fetch(`${getApiBase()}/notifications/settings`, {
+        method: "PATCH", credentials: "include", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ destination: state.destination, ownerEmailEnabled: state.ownerEmailEnabled, callerSmsEnabled: state.callerSmsEnabled }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error ?? "Could not save notification settings.");
+      await load(); setMessage("Notification settings saved.");
+    } catch (error) { setMessage(error instanceof Error ? error.message : "Could not save settings."); }
+    finally { setSaving(false); }
+  };
+  const sendTest = async () => {
+    if (!window.confirm(`Send a test email to the configured owner destination (${state.destination})? No customer will be contacted.`)) return;
+    setMessage("");
+    try {
+      const response = await fetch(`${getApiBase()}/notifications/test-owner-email`, {
+        method: "POST", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ confirmed: true }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error ?? "Test email failed.");
+      setMessage(result.message);
+    } catch (error) { setMessage(error instanceof Error ? error.message : "Test email failed."); }
+  };
+  if (loading) return <p className="p-5 text-sm text-muted-foreground">Checking notification readiness…</p>;
+  return <Card>
+    <CardHeader><CardTitle>Call notifications</CardTitle><CardDescription>Call summaries remain available in CREWON. Email and SMS are separate optional outbound channels.</CardDescription></CardHeader>
+    <CardContent className="space-y-6">
+      <div className="rounded-lg border bg-muted/20 p-4 text-sm">
+        <p className="font-semibold">Owner summary email · {state.emailReady ? "Ready" : "Not ready"}</p>
+        <p className="mt-1 text-muted-foreground">Requires a Resend API key and a sender address on a verified Resend domain. Add credentials in Replit Secrets; never paste keys here.</p>
+        {!state.emailReady && <p className="mt-2 text-amber-700">Missing or unverified Resend sender configuration. Automatic email is blocked.</p>}
+      </div>
+      <div className="space-y-2">
+        <Label htmlFor="owner-notification-email">Owner summary destination</Label>
+        <Input id="owner-notification-email" type="email" value={state.destination} onChange={event => setState(current => ({ ...current, destination: event.target.value }))} />
+      </div>
+      <label className="flex items-center justify-between gap-4 rounded-lg border p-4">
+        <span><strong className="block text-sm">Automatic owner email</strong><span className="text-xs text-muted-foreground">Send a call summary to this address after each completed phone enquiry.</span></span>
+        <Switch checked={state.ownerEmailEnabled} disabled={!state.emailReady} onCheckedChange={ownerEmailEnabled => setState(current => ({ ...current, ownerEmailEnabled }))} aria-label="Automatic owner email" />
+      </label>
+      <div className="rounded-lg border bg-muted/20 p-4 text-sm">
+        <p className="font-semibold">Caller confirmation SMS · {state.smsReady ? "Ready" : "Not ready"}</p>
+        <p className="mt-1 text-muted-foreground">Requires Twilio credentials and an SMS-capable sender number configured as TWILIO_SMS_FROM. An inbound voice number is not assumed to support SMS.</p>
+        {!state.smsReady && <p className="mt-2 text-amber-700">Missing or unverified SMS sender configuration. Customer texts are blocked.</p>}
+      </div>
+      <label className="flex items-center justify-between gap-4 rounded-lg border p-4">
+        <span><strong className="block text-sm">Automatic caller SMS</strong><span className="text-xs text-muted-foreground">Off by default. Only enable after confirming the SMS sender and consent requirements.</span></span>
+        <Switch checked={state.callerSmsEnabled} disabled={!state.smsReady} onCheckedChange={callerSmsEnabled => setState(current => ({ ...current, callerSmsEnabled }))} aria-label="Automatic caller SMS" />
+      </label>
+      <div className="flex flex-wrap items-center gap-3">
+        <Button onClick={save} disabled={saving}>{saving ? "Saving…" : "Save notification settings"}</Button>
+        <Button variant="outline" onClick={sendTest} disabled={!state.emailReady || !state.destination || state.destination !== state.internalOwnerEmail}>Send internal test email</Button>
+        {message && <span role="status" className="text-sm text-muted-foreground">{message}</span>}
+      </div>
+    </CardContent>
+  </Card>;
+}
+
 export default function Settings() {
   const [location] = useLocation();
   // Read ?tab= param from the URL (e.g. after OAuth callback redirect)
   const urlParams = new URLSearchParams(window.location.search);
-  const initialTab = urlParams.get("tab") === "integrations" ? "integrations" : "profile";
+  const initialTab = urlParams.get("tab") === "integrations" ? "integrations" : urlParams.get("tab") === "notifications" ? "notifications" : "profile";
 
   const [activeTab, setActiveTab] = useState(initialTab);
 
@@ -427,8 +647,10 @@ export default function Settings() {
           <TabsList className="mb-6">
             <TabsTrigger value="profile">Company Profile</TabsTrigger>
             <TabsTrigger value="widget">Chat Widget</TabsTrigger>
+            <TabsTrigger value="voice-lab">Essex Voice Lab</TabsTrigger>
             <TabsTrigger value="branding">Quote Branding</TabsTrigger>
             <TabsTrigger value="integrations">Integrations</TabsTrigger>
+            <TabsTrigger value="notifications">Call Notifications</TabsTrigger>
           </TabsList>
 
           {/* ── Company Profile ────────────────────────────────────────── */}
@@ -530,7 +752,7 @@ export default function Settings() {
                       Admin authentication required
                     </div>
                     <p className="text-xs text-muted-foreground">
-                      Widget settings are protected. Enter your admin password (the <code className="font-mono bg-muted px-1 rounded">SESSION_SECRET</code> value set in your Replit environment) to continue.
+                      Widget settings are protected. Enter your CREWON dashboard password to continue.
                     </p>
                     <form onSubmit={handleAdminLogin} className="flex flex-col gap-3 max-w-sm">
                       <Input
@@ -716,6 +938,13 @@ export default function Settings() {
                 </CardFooter>
               )}
             </Card>
+          </TabsContent>
+
+          <TabsContent value="voice-lab">
+            <EssexVoiceLab
+              adminAuthenticated={isAdminAuthenticated}
+              onUnlock={() => setActiveTab("widget")}
+            />
           </TabsContent>
 
           {/* ── Quote Branding ──────────────────────────────────────────── */}
@@ -991,6 +1220,9 @@ export default function Settings() {
                 <IntegrationsTab />
               </CardContent>
             </Card>
+          </TabsContent>
+          <TabsContent value="notifications">
+            <NotificationsSettings />
           </TabsContent>
         </Tabs>
       </div>

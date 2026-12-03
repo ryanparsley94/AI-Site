@@ -26,6 +26,7 @@ import { Badge } from "@/components/ui/badge";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { formatDuration } from "@/lib/utils";
+import { RECEPTIONIST_VOICE_PERSONAS } from "@workspace/api-zod";
 
 const statusConfig = {
   booked: { icon: CalendarCheck, color: "text-green-600", bg: "bg-green-100", label: "Booked" },
@@ -52,6 +53,7 @@ export default function CallDetail() {
   const [status, setStatus] = useState<CallUpdateStatus | "">("");
   const [isExtractingQuote, setIsExtractingQuote] = useState(false);
   const [delivery, setDelivery] = useState<{ owner: string; caller: string; retryable: boolean } | null>(null);
+  const [voicePath, setVoicePath] = useState<{ eventType: string; summary: string; details: Record<string, unknown> } | null>(null);
   const [retrying, setRetrying] = useState(false);
   const initialized = useRef(false);
   const markedReviewed = useRef(false);
@@ -62,6 +64,19 @@ export default function CallDetail() {
       .then(r => r.ok ? r.json() : null)
       .then(setDelivery)
       .catch(() => setDelivery(null));
+  }, [callId]);
+
+  useEffect(() => {
+    if (!callId) return;
+    fetch(`${import.meta.env.BASE_URL.replace(/\/$/, "")}/api/calls/${callId}/diagnostics`, { credentials: "include" })
+      .then(r => r.ok ? r.json() : [])
+      .then((events: Array<{ eventType: string; summary: string; details?: Record<string, unknown> }>) => {
+        const realtime = [...events].reverse().find(event => event.eventType === "realtime_session_started");
+        const route = [...events].reverse().find(event => event.eventType === "call_routing_selected");
+        const active = realtime ?? route;
+        setVoicePath(active ? { eventType: active.eventType, summary: active.summary, details: active.details ?? {} } : null);
+      })
+      .catch(() => setVoicePath(null));
   }, [callId]);
 
   const retryOwnerSummary = async () => {
@@ -159,6 +174,19 @@ export default function CallDetail() {
 
   const currentStatusInfo = statusConfig[call.status];
   const StatusIcon = currentStatusInfo?.icon || PhoneIncoming;
+  const gatherPersona = voicePath?.details.receptionist_voice
+    ? RECEPTIONIST_VOICE_PERSONAS.find(persona => persona.id === voicePath.details.receptionist_voice)?.label
+    : null;
+  const savedCallSummary = call.notes?.trim() || call.transcript
+    .filter(line => line.speaker === "caller" && line.text.trim())
+    .map(line => line.text.trim()).join(" ").slice(0, 700) || "No summary was captured; review the transcript below.";
+  const deliveryLabel = (value: string, channel: "email" | "sms") => {
+    if (value === "sent") return "Provider accepted · delivery unverified";
+    if (value === "unconfigured") return channel === "email" ? "Email not configured" : "SMS not configured";
+    if (value === "disabled") return channel === "email" ? "Email disabled" : "SMS disabled";
+    if (value === "unknown") return channel === "email" ? "Email outcome unknown — check Resend before retrying" : "SMS outcome unknown — check Twilio before retrying";
+    return value;
+  };
 
   return (
     <div className="flex-1 flex flex-col h-full bg-background overflow-hidden">
@@ -208,18 +236,31 @@ export default function CallDetail() {
 
       {delivery && (
         <div className="px-4 py-2 border-b bg-card text-xs flex flex-wrap items-center gap-3">
-          <span>Owner summary: <strong>{delivery.owner === "sent" ? "Provider accepted · delivery unverified" : delivery.owner}</strong></span>
-          <span>Caller confirmation: <strong>{delivery.caller === "sent" ? "Provider accepted · delivery unverified" : delivery.caller}</strong></span>
+          <span>Owner summary email: <strong>{deliveryLabel(delivery.owner, "email")}</strong></span>
+          <span>Caller confirmation SMS: <strong>{deliveryLabel(delivery.caller, "sms")}</strong></span>
           {delivery.retryable && (
             <Button size="sm" variant="outline" disabled={retrying} onClick={retryOwnerSummary}>
               {retrying ? "Retrying…" : "Retry owner summary"}
             </Button>
           )}
+          {!delivery.retryable && <Link href="/settings?tab=notifications" className="font-semibold text-primary underline-offset-4 hover:underline">Notification setup</Link>}
+        </div>
+      )}
+      {voicePath && (
+        <div className="px-4 py-2 border-b bg-muted/30 text-xs text-muted-foreground" aria-label="Phone audio path">
+          <span className="font-semibold text-foreground">Phone audio: </span>
+          {voicePath.eventType === "realtime_session_started" ? (
+            <>OpenAI Realtime · {String(voicePath.details.model ?? "model unreported")} · voice {String(voicePath.details.voice ?? "unreported")} ({String(voicePath.details.voice_kind ?? "stock")})</>
+          ) : voicePath.details.mode === "gather" ? (
+            <>Twilio Gather · {String(voicePath.details.twilio_voice ?? "UK English fallback")} · {gatherPersona ? `mapped from ${gatherPersona}` : "British-English fallback"}; regional accent not guaranteed</>
+          ) : (
+            <>OpenAI Realtime selected; waiting for session diagnostics</>
+          )}
         </div>
       )}
       <div className="flex-1 overflow-hidden flex flex-col md:flex-row">
         {/* Transcript Area */}
-        <div className="flex-1 border-r flex flex-col bg-slate-50/50">
+        <div className="flex-1 border-r flex flex-col bg-background">
           <div className="p-4 border-b bg-card flex justify-between items-center">
             <h2 className="font-semibold text-sm flex items-center gap-2">
               Transcript
@@ -230,27 +271,27 @@ export default function CallDetail() {
             </div>
           </div>
           
-          <div className="flex-1 overflow-y-auto p-6 space-y-6">
+          <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-6">
             {call.transcript && call.transcript.length > 0 ? (
               call.transcript.map((line, idx) => (
-                <div key={idx} className={`flex gap-4 max-w-[85%] ${line.speaker === 'caller' ? 'self-start' : 'self-end ml-auto'}`}>
+                <div key={idx} className={`flex min-w-0 gap-3 sm:gap-4 max-w-[96%] sm:max-w-[85%] ${line.speaker === 'caller' ? 'self-start' : 'self-end ml-auto'}`}>
                   {line.speaker === 'caller' && (
-                    <div className="w-8 h-8 rounded-full bg-slate-200 text-slate-600 flex items-center justify-center shrink-0 mt-1">
+                    <div className="w-8 h-8 rounded-full bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-100 flex items-center justify-center shrink-0 mt-1">
                       <User size={16} />
                     </div>
                   )}
-                  <div className={`p-4 rounded-xl shadow-sm ${
+                  <div className={`min-w-0 break-words p-4 rounded-xl shadow-sm border ${
                     line.speaker === 'caller' 
-                      ? 'bg-white border' 
-                      : 'bg-primary/10 border border-primary/20'
+                      ? 'bg-slate-100 text-slate-900 border-slate-300 dark:bg-slate-800 dark:text-slate-50 dark:border-slate-600'
+                      : 'bg-primary text-primary-foreground border-primary'
                   }`}>
                     <div className="flex items-center gap-2 mb-1.5">
-                      <span className={`text-xs font-bold ${line.speaker === 'caller' ? 'text-slate-700' : 'text-primary'}`}>
+                      <span className={`text-xs font-bold ${line.speaker === 'caller' ? 'text-slate-800 dark:text-slate-100' : 'text-primary-foreground'}`}>
                         {line.speaker === 'caller' ? call.callerName : call.assistantName}
                       </span>
-                      <span className="text-[10px] text-muted-foreground">{formatDuration(line.timestamp)}</span>
+                      <span className={`text-[10px] ${line.speaker === 'caller' ? 'text-slate-600 dark:text-slate-300' : 'text-primary-foreground/80'}`}>{formatDuration(line.timestamp)}</span>
                     </div>
-                    <p className="text-sm leading-relaxed text-secondary">{line.text}</p>
+                    <p className="whitespace-pre-wrap break-words text-sm leading-relaxed">{line.text}</p>
                   </div>
                   {line.speaker === 'assistant' && (
                     <div className="w-8 h-8 rounded-full bg-primary/20 text-primary flex items-center justify-center shrink-0 mt-1">
@@ -270,6 +311,10 @@ export default function CallDetail() {
         {/* Sidebar details */}
         <div className="w-full md:w-80 bg-card flex flex-col overflow-y-auto">
           <div className="p-6 space-y-6">
+            <div>
+              <h3 className="text-sm font-bold uppercase tracking-wider text-muted-foreground mb-3">Call summary</h3>
+              <div className="p-4 bg-muted/50 rounded-lg border text-sm leading-relaxed text-foreground" data-testid="call-summary">{savedCallSummary}</div>
+            </div>
             <div>
               <h3 className="text-sm font-bold uppercase tracking-wider text-muted-foreground mb-3">AI Outcome Summary</h3>
               <div className="p-4 bg-muted/50 rounded-lg border text-sm leading-relaxed text-secondary">

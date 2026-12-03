@@ -5,6 +5,10 @@ import { logger } from "./logger";
 import { validTwilioWebSocketRequest } from "./voice-security";
 import { finaliseRealtimeEnquiry } from "./realtime-finalise";
 import { getVoicePublicBaseUrl } from "./voice-config";
+import { recordVoiceDiagnostic } from "./voice-diagnostics";
+import { buildOpeningGreeting, createOpeningResponseGate, isGreetingKnowledgeCategory } from "./voice-twiml";
+import { buildRealtimeAudioOutput, resolveRealtimeVoice } from "./realtime-voice-config";
+import { getReceptionistVoicePersona, RECEPTIONIST_VOICE_PERSONAS } from "@workspace/api-zod";
 import {
   getAvailableAppointmentSlots,
   bookRealtimeAppointment,
@@ -47,10 +51,16 @@ type AssistantContext = {
   instructions: string | null;
   training: Array<{ category: string; question: string; answer: string }>;
 };
-const selectableRealtimeVoices = new Set(["alloy", "ash", "ballad", "coral", "echo", "sage", "shimmer", "verse", "marin", "cedar"]);
-
 const REALTIME_PATH = "/api/voice/media";
 const MAX_PENDING_AUDIO = 250;
+
+async function claimCallOpening(callSid: string): Promise<boolean> {
+  const result = await pool.query(
+    "UPDATE voice_call_sessions SET opening_greeting_started=true WHERE call_sid=$1 AND opening_greeting_started=false RETURNING call_sid",
+    [callSid],
+  );
+  return result.rows.length === 1;
+}
 
 function toInt(value: string | undefined): number | null {
   if (!value || !/^\d+$/.test(value)) return null;
@@ -59,26 +69,25 @@ function toInt(value: string | undefined): number | null {
 }
 
 function realtimeVoice(value: string): string {
-  // Preserve older saved selections while moving to voices supported by Realtime.
+  // Normalize old saved selections to the current curated set.
   const aliases: Record<string, string> = {
-    alloy: "alloy",
+    alloy: "cedar",
     ash: "ash",
-    ballad: "ballad",
+    ballad: "coral",
     coral: "coral",
     echo: "echo",
     sage: "sage",
     shimmer: "shimmer",
-    verse: "verse",
-    marin: "marin",
+    verse: "echo",
     cedar: "cedar",
     fable: "sage",
     nova: "coral",
     onyx: "echo",
   };
-  return aliases[value.toLowerCase()] ?? "marin";
+  return aliases[value.toLowerCase()] ?? "cedar";
 }
 
-async function loadContext(companyId: number, assistantId: number, selectedVoice?: string, displayName?: string): Promise<AssistantContext> {
+async function loadContext(companyId: number, assistantId: number, displayName?: string): Promise<AssistantContext> {
   const company = await pool.query<{
     id: number;
     name: string;
@@ -117,18 +126,18 @@ async function loadContext(companyId: number, assistantId: number, selectedVoice
     companyEmail: company.rows[0].email,
     assistantId,
     assistantName: displayName?.trim() || assistant.rows[0].name,
-    voice: selectedVoice && selectableRealtimeVoices.has(selectedVoice)
-      ? selectedVoice
-      : realtimeVoice(assistant.rows[0].realtime_voice),
+    voice: realtimeVoice(assistant.rows[0].realtime_voice),
     personality: assistant.rows[0].personality,
     receptionistStyle: assistant.rows[0].receptionist_style,
     greeting: assistant.rows[0].greeting,
     instructions: assistant.rows[0].instructions,
-    training: training.rows,
+    // Keep stored knowledge intact, but never inject a second scripted greeting.
+    training: training.rows.filter((entry) => !isGreetingKnowledgeCategory(entry.category)),
   };
 }
 
 function buildInstructions(ctx: AssistantContext): string {
+  const persona = getReceptionistVoicePersona(ctx.voice);
   const knowledge = ctx.training.length
     ? ctx.training
         .slice(0, 100)
@@ -139,12 +148,17 @@ function buildInstructions(ctx: AssistantContext): string {
   return `You are ${ctx.assistantName}, the virtual receptionist for ${ctx.companyName}, a UK trade business.
 
 VOICE AND CONVERSATION
-- Speak in natural British English with a warm, capable, concise receptionist style.
+- Speak in natural UK English with a warm, capable, concise receptionist style.
+- Persona delivery direction: ${persona.direction}
+- Use relaxed conversational pacing, clear consonants, natural UK vocabulary, and short clauses. Do not imitate a caricature or claim that a stock voice guarantees a regional accent.
 - Sound conversational, not scripted. Keep turns short and do not repeat information unnecessarily.
+- Ask at most ONE clear question in each spoken turn. Ask about only one detail; never bundle questions or join separate requests with "and" or "or".
+- After asking, stop and wait for the caller's answer before asking the next question. Use the answer to choose the next relevant, still-missing detail; do not ask again for information already provided.
 - Respond promptly after the caller finishes, but do not talk over them.
 - The caller may interrupt you. Stop speaking immediately and listen.
 - Never transfer the call to the owner or another person. The business owner may be on site or on the tools and calls must not be forwarded.
 - If asked whether you are AI, answer truthfully that you are the business's virtual receptionist.
+- The saved receptionist greeting is sent separately once at the start of the call. Never repeat, paraphrase, or initiate another greeting from website or business knowledge.
 
 PRIMARY JOB
 1. Understand why the caller is calling.
@@ -237,12 +251,15 @@ export function attachRealtimePhone(server: HttpServer): void {
     let callId: number | null = null;
     let companyId: number | null = null;
     let assistantId: number | null = null;
-    let selectedVoice: string | undefined;
     let selectedDisplayName: string | undefined;
     let startedAt = Date.now();
     let openaiReady = false;
     let finalised = false;
     let recoveryPromptSent = false;
+    let openingResponseStarted = false;
+    let openingResponseIssued = false;
+    let openingResponseFinished = false;
+    const openingResponseGate = createOpeningResponseGate();
     let pendingAudio: string[] = [];
     const transcript: TranscriptEntry[] = [];
     let persistChain: Promise<void> = Promise.resolve();
@@ -262,7 +279,17 @@ export function attachRealtimePhone(server: HttpServer): void {
             [callId, snapshot],
           );
         })
-        .catch((err) => logger.error({ err, callId }, "Realtime transcript persistence failed"));
+        .catch(async (err) => {
+          logger.error({ err, callId }, "Realtime transcript persistence failed");
+          await recordVoiceDiagnostic({
+            callSid,
+            callId,
+            companyId,
+            eventType: "transcript_persist_failed",
+            summary: "Realtime transcript could not be persisted.",
+            details: { stage: "incremental_transcript_write" },
+          });
+        });
     };
 
     const addTranscript = (speaker: TranscriptEntry["speaker"], text: unknown) => {
@@ -279,6 +306,11 @@ export function attachRealtimePhone(server: HttpServer): void {
 
     const sendToOpenAI = (payload: unknown) => {
       if (isOpen(openai)) openai.send(JSON.stringify(payload));
+    };
+    const flushPendingAudio = () => {
+      for (const audio of pendingAudio.splice(0)) {
+        sendToOpenAI({ type: "input_audio_buffer.append", audio });
+      }
     };
 
     const clearTwilioPlayback = () => {
@@ -352,6 +384,14 @@ export function attachRealtimePhone(server: HttpServer): void {
         }
 
         if (name === "book_appointment") {
+          await recordVoiceDiagnostic({
+            callSid,
+            callId,
+            companyId,
+            eventType: "booking_attempt",
+            summary: "Receptionist attempted to book an appointment.",
+            details: {},
+          });
           const result = await bookRealtimeAppointment({
             companyId,
             callId,
@@ -364,6 +404,14 @@ export function attachRealtimePhone(server: HttpServer): void {
           });
 
           if (result.ok) {
+            await recordVoiceDiagnostic({
+              callSid,
+              callId,
+              companyId,
+              eventType: "booking_result",
+              summary: "Appointment booking succeeded.",
+              details: { result: "booked", jobId: result.jobId },
+            });
             returnToolResult(toolCallId, {
               status: "booked",
               job_id: result.jobId,
@@ -373,6 +421,14 @@ export function attachRealtimePhone(server: HttpServer): void {
                 "The appointment is now booked in CREWON. Confirm this exact time to the caller.",
             });
           } else {
+            await recordVoiceDiagnostic({
+              callSid,
+              callId,
+              companyId,
+              eventType: "booking_result",
+              summary: "Appointment booking was not completed.",
+              details: { result: result.reason },
+            });
             returnToolResult(toolCallId, {
               status: "error",
               reason: result.reason,
@@ -387,6 +443,14 @@ export function attachRealtimePhone(server: HttpServer): void {
           message: "That action is not available.",
         });
       } catch (error) {
+        await recordVoiceDiagnostic({
+          callSid,
+          callId,
+          companyId,
+          eventType: "technical_error",
+          summary: "Realtime receptionist scheduling tool failed.",
+          details: { stage: "booking_tool", errorType: error instanceof Error ? error.name.slice(0, 40) : "unknown" },
+        });
         logger.error(
           { err: error, callId, callSid, tool: name },
           "Realtime receptionist tool failed",
@@ -418,8 +482,40 @@ export function attachRealtimePhone(server: HttpServer): void {
             transcript,
             durationSeconds,
           });
+          void recordVoiceDiagnostic({
+            callSid,
+            callId,
+            companyId,
+            eventType: "transcript_saved",
+            summary: "Final call transcript was persisted.",
+            details: { transcriptEntries: transcript.length },
+          });
+          await recordVoiceDiagnostic({
+            callSid,
+            callId,
+            companyId,
+            eventType: "finalisation_succeeded",
+            summary: "Realtime call finalisation completed.",
+            details: { durationSeconds, transcriptEntries: transcript.length },
+          });
         }
       } catch (err) {
+        await recordVoiceDiagnostic({
+          callSid,
+          callId,
+          companyId,
+          eventType: "finalisation_failed",
+          summary: "Realtime call finalisation failed.",
+          details: { stage: "call_finalisation", errorType: err instanceof Error ? err.name.slice(0, 40) : "unknown" },
+        });
+        await recordVoiceDiagnostic({
+          callSid,
+          callId,
+          companyId,
+          eventType: "technical_error",
+          summary: "Realtime call finalisation failed.",
+          details: { stage: "call_finalisation" },
+        });
         logger.error({ err, callId, callSid }, "Realtime call finalisation failed");
       }
       if (isOpen(openai)) openai.close(1000, "Twilio call ended");
@@ -430,7 +526,12 @@ export function attachRealtimePhone(server: HttpServer): void {
       const apiKey = process.env.OPENAI_API_KEY;
       if (!apiKey) throw new Error("OPENAI_API_KEY is not configured");
 
-      const ctx = await loadContext(companyId, assistantId, selectedVoice, selectedDisplayName);
+      const ctx = await loadContext(companyId, assistantId, selectedDisplayName);
+      const voiceConfiguration = await resolveRealtimeVoice(ctx.voice, ctx.voice, {
+        enabled: process.env.OPENAI_REALTIME_CUSTOM_VOICES_ENABLED,
+        configuredIds: process.env.OPENAI_REALTIME_CUSTOM_VOICE_IDS,
+        apiKey,
+      });
       const model = process.env.OPENAI_REALTIME_MODEL || "gpt-realtime-2.1";
       openai = new WebSocket(
         `wss://api.openai.com/v1/realtime?model=${encodeURIComponent(model)}`,
@@ -517,11 +618,7 @@ export function attachRealtimePhone(server: HttpServer): void {
                   idle_timeout_ms: 12000,
                 },
               },
-              output: {
-                format: { type: "audio/pcmu" },
-                voice: ctx.voice,
-                speed: 1.03,
-              },
+              output: buildRealtimeAudioOutput(voiceConfiguration.voice),
             },
           },
         });
@@ -533,18 +630,61 @@ export function attachRealtimePhone(server: HttpServer): void {
 
         if (event.type === "session.updated") {
           openaiReady = true;
-          logger.info({ callId, callSid, assistantId, voice: selectedVoice ?? "saved-default" }, "Realtime receptionist session ready");
-          for (const audio of pendingAudio.splice(0)) {
-            sendToOpenAI({ type: "input_audio_buffer.append", audio });
-          }
-          sendToOpenAI({
-            type: "response.create",
-            response: {
-              instructions: `Open the call now. Use this greeting naturally: "${selectedDisplayName
-                ? `Hello, you've reached ${ctx.companyName}. This is ${ctx.assistantName}. How can I help?`
-                : ctx.greeting}". Do not add a long introduction.`,
+          void recordVoiceDiagnostic({
+            callSid,
+            callId,
+            companyId,
+            eventType: "realtime_session_started",
+            summary: "OpenAI Realtime session is ready for the call.",
+            details: {
+              provider: "openai_realtime",
+              model,
+              voice: voiceConfiguration.kind === "custom" && typeof voiceConfiguration.voice === "object"
+                ? voiceConfiguration.voice.id
+                : ctx.voice,
+              voice_kind: voiceConfiguration.kind,
+              custom_voice_status: voiceConfiguration.status,
+              persona: ctx.voice,
             },
           });
+          logger.info({
+            callId,
+            callSid,
+            assistantId,
+            provider: "openai_realtime",
+            model,
+            persona: ctx.voice,
+            voice: voiceConfiguration.kind === "custom" && typeof voiceConfiguration.voice === "object"
+              ? voiceConfiguration.voice.id
+              : ctx.voice,
+            voiceKind: voiceConfiguration.kind,
+            customVoiceStatus: voiceConfiguration.status,
+          }, "Realtime receptionist session ready");
+          if (openingResponseGate()) {
+            openingResponseStarted = true;
+            void claimCallOpening(callSid).then((claimed) => {
+              if (!claimed) {
+                openingResponseIssued = true;
+                openingResponseFinished = true;
+                flushPendingAudio();
+                return;
+              }
+              sendToOpenAI({
+                type: "response.create",
+                response: {
+                  instructions: `Say this saved receptionist greeting exactly once, then listen: "${buildOpeningGreeting(ctx.companyName, ctx.greeting, ctx.assistantName)}". Do not add another greeting.`,
+                },
+              });
+              openingResponseIssued = true;
+              // Caller audio received while the database claim was in flight is
+              // replayed after the opening response is queued, so VAD can still
+              // interrupt it without racing a second automatic opening.
+              flushPendingAudio();
+            }).catch((error) => {
+              logger.error({ err: error, callId, callSid }, "Could not claim the one-time call greeting");
+              if (twilio.readyState === WebSocket.OPEN) twilio.close(1011, "Call greeting could not be started");
+            });
+          }
           return;
         }
 
@@ -561,7 +701,7 @@ export function attachRealtimePhone(server: HttpServer): void {
             // PCMU is 8 kHz, 8-bit: 8 decoded bytes = 1 ms of audio.
             sentAudioMs += Buffer.from(event.delta, "base64").length / 8;
             if (sentAudioMs === Buffer.from(event.delta, "base64").length / 8) {
-              logger.info({ callId, callSid, itemId, voice: selectedVoice ?? "saved-default" }, "Realtime receptionist audio playback started");
+          logger.info({ callId, callSid, itemId, provider: "openai_realtime", voice: ctx.voice }, "Realtime receptionist audio playback started");
             }
             twilio.send(
               JSON.stringify({
@@ -600,6 +740,11 @@ export function attachRealtimePhone(server: HttpServer): void {
           return;
         }
 
+        if (event.type === "response.done" && openingResponseStarted && !openingResponseFinished) {
+          openingResponseFinished = true;
+          flushPendingAudio();
+        }
+
         if (
           event.type === "response.done" &&
           event.response?.status === "completed" &&
@@ -625,6 +770,14 @@ export function attachRealtimePhone(server: HttpServer): void {
         }
 
         if (event.type === "error") {
+          void recordVoiceDiagnostic({
+            callSid,
+            callId,
+            companyId,
+            eventType: "technical_error",
+            summary: "OpenAI Realtime reported an error.",
+            details: { stage: "openai_event", providerCode: typeof event.error?.code === "string" ? event.error.code.slice(0, 50) : "unknown" },
+          });
           logger.warn(
             {
               callId,
@@ -668,6 +821,14 @@ export function attachRealtimePhone(server: HttpServer): void {
       });
 
       openai.on("error", (err) => {
+        void recordVoiceDiagnostic({
+          callSid,
+          callId,
+          companyId,
+          eventType: "technical_error",
+          summary: "OpenAI Realtime connection failed.",
+          details: { stage: "openai_websocket", errorType: err.name.slice(0, 40) },
+        });
         logger.error({ err, callId, callSid }, "OpenAI Realtime websocket error");
       });
     };
@@ -691,15 +852,22 @@ export function attachRealtimePhone(server: HttpServer): void {
         callId = toInt(params.callId);
         companyId = toInt(params.companyId);
         assistantId = toInt(params.assistantId);
-        selectedVoice = selectableRealtimeVoices.has(params.voice ?? "") ? params.voice : undefined;
         selectedDisplayName = typeof params.receptionistName === "string" && /^[\p{L}][\p{L}\p{M} .'-]{0,39}$/u.test(params.receptionistName)
           ? params.receptionistName.trim()
           : undefined;
-        logger.info({ callId, callSid, companyId, assistantId, voice: selectedVoice ?? "saved-default", demoDisplayName: selectedDisplayName }, "Twilio realtime stream started");
+        logger.info({ callId, callSid, companyId, assistantId, voice_selection: "saved_assistant_setting", demoDisplayName: selectedDisplayName }, "Twilio realtime stream started");
 
         try {
           await startOpenAI();
         } catch (err) {
+          await recordVoiceDiagnostic({
+            callSid,
+            callId,
+            companyId,
+            eventType: "technical_error",
+            summary: "Could not start OpenAI Realtime for the call.",
+            details: { stage: "realtime_start", errorType: err instanceof Error ? err.name.slice(0, 40) : "unknown" },
+          });
           logger.error({ err, callId, callSid }, "Could not start realtime receptionist");
           if (twilio.readyState === WebSocket.OPEN) {
             twilio.close(1011, "Realtime receptionist unavailable");
@@ -709,7 +877,7 @@ export function attachRealtimePhone(server: HttpServer): void {
       }
 
       if (message.event === "media" && typeof message.media?.payload === "string") {
-        if (openaiReady && isOpen(openai)) {
+        if (openaiReady && isOpen(openai) && (!openingResponseStarted || openingResponseIssued)) {
           sendToOpenAI({ type: "input_audio_buffer.append", audio: message.media.payload });
         } else if (pendingAudio.length < MAX_PENDING_AUDIO) {
           pendingAudio.push(message.media.payload);
@@ -735,6 +903,14 @@ export function attachRealtimePhone(server: HttpServer): void {
     });
 
     twilio.on("error", (err) => {
+      void recordVoiceDiagnostic({
+        callSid,
+        callId,
+        companyId,
+        eventType: "technical_error",
+        summary: "Twilio media stream failed.",
+        details: { stage: "twilio_websocket", errorType: err.name.slice(0, 40) },
+      });
       logger.error({ err, callId, callSid }, "Twilio media websocket error");
       void finalise();
     });

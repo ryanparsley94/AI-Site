@@ -11,6 +11,7 @@ import {
   useDeleteAssistantTraining,
   useTestAssistant,
   AssistantInputVoice,
+  RECEPTIONIST_VOICE_PERSONAS,
   AssistantInputRealtimeVoice,
   AssistantInputPersonality,
   AssistantUpdateVoice,
@@ -117,18 +118,12 @@ function getTypeConfig(type: string): AssistantTypeConfig {
 
 // ─── Voice constants ──────────────────────────────────────────────────────────
 
-const VOICES: { value: AssistantInputVoice; label: string; description: string }[] = [
-  { value: "marin",   label: "Marin",   description: "Recommended · warm, natural" },
-  { value: "cedar",   label: "Cedar",   description: "Recommended · clear, grounded" },
-  { value: "coral",   label: "Coral",   description: "Friendly, balanced" },
-  { value: "sage",    label: "Sage",    description: "Calm, professional" },
-  { value: "verse",   label: "Verse",   description: "Expressive, conversational" },
-  { value: "shimmer", label: "Shimmer", description: "Bright, reassuring" },
-  { value: "alloy",   label: "Alloy",   description: "Neutral, versatile" },
-  { value: "ash",     label: "Ash",     description: "Direct, clear" },
-  { value: "ballad",  label: "Ballad",  description: "Warm, expressive" },
-  { value: "echo",    label: "Echo",    description: "Steady, confident" },
-];
+const VOICES: { value: AssistantInputVoice; label: string; description: string }[] =
+  RECEPTIONIST_VOICE_PERSONAS.map((persona) => ({
+    value: persona.id as AssistantInputVoice,
+    label: persona.label,
+    description: `${persona.gender} · ${persona.description}`,
+  }));
 
 // ─── Trade templates (phone only) ─────────────────────────────────────────────
 
@@ -173,7 +168,7 @@ const TRADE_TEMPLATES: TradeTemplate[] = [
   {
     label: "Electrician",
     icon: "⚡",
-    voice: "marin",
+    voice: "cedar",
     personality: "professional",
     greeting: "Hi there, you've reached our electrical team. How can I help?",
     instructions: `You are a receptionist for a UK NICEIC/NAPIT registered electrical contractor. You understand:
@@ -298,6 +293,7 @@ function VoicePicker({
       const base = import.meta.env.BASE_URL.replace(/\/$/, "");
       const resp = await fetch(`${base}/api/assistants/voice-preview`, {
         method: "POST",
+        credentials: "include",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ voice, text: SAMPLE_TEXT }),
       });
@@ -435,28 +431,31 @@ function CommonFields({
 
 function PhoneFormFields({
   defaults,
+  assistantId,
   voice,
   onVoiceChange,
   template,
   onTemplateSelect,
 }: {
   defaults?: Record<string, string>;
+  assistantId?: number;
   voice: AssistantInputVoice;
   onVoiceChange: (v: AssistantInputVoice) => void;
   template: TradeTemplate | null;
   onTemplateSelect: (t: TradeTemplate) => void;
 }) {
-  const [previewVoice, setPreviewVoice] = useState(defaults?.realtimeVoice || "marin");
   const [previewing, setPreviewing] = useState(false);
   const { toast } = useToast();
+  const selectedPersona = RECEPTIONIST_VOICE_PERSONAS.find((persona) => persona.id === voice) ?? RECEPTIONIST_VOICE_PERSONAS[0];
   const playRealtimePreview = async () => {
     setPreviewing(true);
     try {
       const base = import.meta.env.BASE_URL.replace(/\/$/, "");
       const response = await fetch(`${base}/api/assistants/voice-preview`, {
         method: "POST",
+        credentials: "include",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ voice: previewVoice, text: "Hello, you've reached Parsley Electrical. How can I help?" }),
+        body: JSON.stringify({ assistantId, voice, text: "Hello, you've reached Parsley Electrical. How can I help?" }),
       });
       if (!response.ok) {
         const result = await response.json().catch(() => ({}));
@@ -474,8 +473,6 @@ function PhoneFormFields({
   };
   return (
     <div className="space-y-4">
-      <input type="hidden" name="voice" value={voice} />
-
       <TradeTemplatePicker selected={template?.label ?? null} onSelect={onTemplateSelect} />
 
       <div className="border-t pt-4 space-y-4">
@@ -499,32 +496,30 @@ function PhoneFormFields({
             <Input name="businessName" placeholder="Parsley Electrical" defaultValue={defaults?.businessName} />
           </div>
           <div className="space-y-2">
-            <Label>OpenAI Realtime voice</Label>
+            <Label>Receptionist voice</Label>
             <select
               name="realtimeVoice"
-              value={previewVoice}
-              onChange={e => setPreviewVoice(e.target.value)}
-              className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
+              value={voice}
+              onChange={e => onVoiceChange(e.target.value as AssistantInputVoice)}
+              className="min-h-12 w-full touch-manipulation rounded-md border border-input bg-background px-3 text-base"
             >
-              <option value="marin">Marin · warm, natural</option>
-              <option value="cedar">Cedar · clear, grounded</option>
-              <option value="coral">Coral · expressive</option>
-              <option value="sage">Sage · composed</option>
-              <option value="alloy">Alloy · balanced</option>
-              <option value="ash">Ash · direct</option>
-              <option value="ballad">Ballad · gentle</option>
-              <option value="echo">Echo · bright</option>
-              <option value="shimmer">Shimmer · light</option>
-              <option value="verse">Verse · animated</option>
+              {RECEPTIONIST_VOICE_PERSONAS.map((persona) => (
+                <option key={persona.id} value={persona.id}>{persona.label}</option>
+              ))}
             </select>
-            <p className="text-xs text-muted-foreground">This is the single voice selection used by OpenAI Realtime on Twilio calls. A browser preview is not a completed phone-call test.</p>
+            <p className="text-xs text-muted-foreground">{selectedPersona.description} Preview uses the selected stock OpenAI voice. Realtime uses the saved persona, or an approved custom OpenAI voice when enabled. If a call falls back to Twilio Gather, the same persona maps to a distinct Twilio Google Chirp 3 en-GB voice. Regional accents are not guaranteed.</p>
           </div>
           <div className="flex items-end">
-            <Button type="button" variant="outline" disabled={previewing} onClick={playRealtimePreview} className="w-full gap-2">
+            <Button type="button" variant="outline" disabled={previewing || !assistantId} onClick={playRealtimePreview} className="min-h-12 w-full gap-2">
               {previewing ? <Loader2 size={14} className="animate-spin" /> : <Play size={14} />}
-              Preview selected voice
+              {!assistantId ? "Save receptionist to preview" : voice !== defaults?.realtimeVoice ? "Preview unsaved choice" : "Preview saved voice"}
             </Button>
           </div>
+          {assistantId && voice !== defaults?.realtimeVoice && (
+            <p className="text-xs text-amber-700 sm:col-span-2" role="status">
+              Unsaved preview only. Save Changes to use {selectedPersona.label} for inbound calls. This browser sample uses a separate speech service from live Realtime calls.
+            </p>
+          )}
           <div className="space-y-2 sm:col-span-2">
             <Label>Receptionist speaking style</Label>
             <Textarea
@@ -536,14 +531,6 @@ function PhoneFormFields({
             />
             <p className="text-xs text-muted-foreground">The selected Realtime voice and style apply to every call to this bot.</p>
           </div>
-        </div>
-
-        <div className="space-y-2">
-          <Label className="flex items-center gap-2">
-            <Volume2 size={14} /> Voice Profile
-            <span className="text-xs text-muted-foreground font-normal ml-1">— tap ▶ to preview</span>
-          </Label>
-          <VoicePicker value={voice} onChange={onVoiceChange} />
         </div>
 
         <div className="space-y-2">
@@ -972,11 +959,18 @@ function AssistantEditDialog({
   const updateAssistant = useUpdateAssistant();
   const queryClient = useQueryClient();
   const { toast } = useToast();
-  const [voice, setVoice] = useState<AssistantInputVoice>("alloy");
+  const [voice, setVoice] = useState<AssistantInputVoice>("cedar");
 
-  if (assistant && voice !== assistant.voice && !updateAssistant.isPending) {
-    setVoice(assistant.voice as AssistantInputVoice);
-  }
+  const savedPhoneVoice = assistant?.type === "phone"
+    ? (assistant.realtimeVoice ?? assistant.voice)
+    : assistant?.voice;
+  useEffect(() => {
+    if (open && assistant) {
+      setVoice((assistant.type === "phone"
+        ? (assistant.realtimeVoice ?? assistant.voice)
+        : assistant.voice) as AssistantInputVoice);
+    }
+  }, [open, assistant?.id]);
 
   const handleUpdate = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -986,12 +980,12 @@ function AssistantEditDialog({
       id,
       data: {
         name: fd.get("name") as string,
-        voice: fd.get("voice") as AssistantUpdateVoice,
+        voice: assistant.type === "phone" ? fd.get("realtimeVoice") as AssistantUpdateVoice : fd.get("voice") as AssistantUpdateVoice,
         ...(assistant.type === "phone" ? {
           twilioPhoneNumber: String(fd.get("twilioPhoneNumber") || "").trim() || null,
           businessName: String(fd.get("businessName") || "").trim() || null,
           twilioVoice: String(fd.get("twilioVoice") || "Polly.Amy-Neural") as "Polly.Amy-Neural" | "Polly.Emma-Neural" | "Polly.Arthur-Neural" | "Polly.Brian-Neural",
-            realtimeVoice: String(fd.get("realtimeVoice") || "marin") as AssistantUpdateRealtimeVoice,
+            realtimeVoice: String(fd.get("realtimeVoice") || "cedar") as AssistantUpdateRealtimeVoice,
             receptionistStyle: String(fd.get("receptionistStyle") || "Warm, professional, concise and naturally British where appropriate."),
         } : {}),
         personality: fd.get("personality") as AssistantUpdatePersonality,
@@ -999,8 +993,9 @@ function AssistantEditDialog({
         instructions: fd.get("instructions") as string || undefined,
       },
     }, {
-      onSuccess: () => {
+      onSuccess: (updatedAssistant) => {
         onOpenChange(false);
+        queryClient.setQueryData(["/api/assistants", id], updatedAssistant);
         queryClient.invalidateQueries({ queryKey: ["/api/assistants"] });
         toast({ title: "Assistant updated" });
       },
@@ -1031,6 +1026,7 @@ function AssistantEditDialog({
               <form onSubmit={handleUpdate} className="space-y-4">
                 {assistant.type === "phone" ? (
                   <PhoneFormFields
+                    assistantId={id}
                     defaults={{
                       name: assistant.name,
                       personality: assistant.personality,
@@ -1039,7 +1035,7 @@ function AssistantEditDialog({
                       twilioPhoneNumber: assistant.twilioPhoneNumber ?? "",
                       businessName: assistant.businessName ?? "",
                       twilioVoice: assistant.twilioVoice ?? "Polly.Amy-Neural",
-                      realtimeVoice: assistant.realtimeVoice ?? "marin",
+                      realtimeVoice: assistant.realtimeVoice ?? "cedar",
                       receptionistStyle: assistant.receptionistStyle ?? "Warm, professional, concise and naturally British where appropriate.",
                     }}
                     voice={voice}
@@ -1190,14 +1186,14 @@ function CreateDialog({
 
   const [step, setStep] = useState<"type" | "form">("type");
   const [selectedType, setSelectedType] = useState<AssistantInputType>("phone");
-  const [voice, setVoice] = useState<AssistantInputVoice>("alloy");
+  const [voice, setVoice] = useState<AssistantInputVoice>("cedar");
   const [template, setTemplate] = useState<TradeTemplate | null>(null);
   const [formKey, setFormKey] = useState(0);
 
   const reset = () => {
     setStep("type");
     setSelectedType("phone");
-    setVoice("alloy");
+    setVoice("cedar");
     setTemplate(null);
     setFormKey((k) => k + 1);
   };
@@ -1225,12 +1221,12 @@ function CreateDialog({
       data: {
         name: fd.get("name") as string,
         type: selectedType,
-        voice: fd.get("voice") as AssistantInputVoice,
+        voice: selectedType === "phone" ? fd.get("realtimeVoice") as AssistantInputVoice : fd.get("voice") as AssistantInputVoice,
         ...(selectedType === "phone" ? {
           twilioPhoneNumber: String(fd.get("twilioPhoneNumber") || "").trim() || null,
           businessName: String(fd.get("businessName") || "").trim() || null,
           twilioVoice: String(fd.get("twilioVoice") || "Polly.Amy-Neural") as "Polly.Amy-Neural" | "Polly.Emma-Neural" | "Polly.Arthur-Neural" | "Polly.Brian-Neural",
-            realtimeVoice: String(fd.get("realtimeVoice") || "marin") as AssistantInputRealtimeVoice,
+            realtimeVoice: String(fd.get("realtimeVoice") || "cedar") as AssistantInputRealtimeVoice,
             receptionistStyle: String(fd.get("receptionistStyle") || "Warm, professional, concise and naturally British where appropriate."),
         } : {}),
         personality: fd.get("personality") as AssistantInputPersonality,
@@ -1616,12 +1612,51 @@ export default function Assistants() {
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const [voiceSetup, setVoiceSetup] = useState<{ openAiApiKey: boolean; twilioAuthToken: boolean; voicePublicBaseUrl: boolean } | null>(null);
+  const [telephonyCheck, setTelephonyCheck] = useState<{
+    configuredNumber: string | null;
+    accountAuthentication: string;
+    openAiAuthentication: string;
+    numberExists: boolean;
+    voiceCapable: boolean;
+    voiceWebhookMatches: boolean;
+    statusCallbackMatches: boolean;
+    mapping: string;
+    liveInboundReady: boolean;
+    blockers: string[];
+  } | null>(null);
+  const [checkingTelephony, setCheckingTelephony] = useState(false);
+  const [telephonyCheckError, setTelephonyCheckError] = useState<string | null>(null);
   useEffect(() => {
     const base = import.meta.env.BASE_URL.replace(/\/$/, "");
     fetch(`${base}/api/assistants/realtime-status`).then(r => r.ok ? r.json() : null)
       .then(data => setVoiceSetup(data))
       .catch(() => setVoiceSetup(null));
   }, []);
+  const checkTelephony = async () => {
+    setCheckingTelephony(true);
+    setTelephonyCheckError(null);
+    try {
+      const base = import.meta.env.BASE_URL.replace(/\/$/, "");
+      const response = await fetch(`${base}/api/telephony/readiness`, {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: "{}",
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        setTelephonyCheckError(response.status === 401
+          ? "Sign in as the CREWON admin to run the provider check."
+          : "The telephony check could not complete.");
+        return;
+      }
+      setTelephonyCheck(data);
+    } catch {
+      setTelephonyCheckError("The telephony check could not reach the API.");
+    } finally {
+      setCheckingTelephony(false);
+    }
+  };
 
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [editingId, setEditingId] = useState<number | null>(null);
@@ -1678,6 +1713,38 @@ export default function Assistants() {
               <li>{voiceSetup?.voicePublicBaseUrl ? "Ready" : "Needed"} · Set <code className="rounded bg-muted px-1">VOICE_PUBLIC_BASE_URL</code> to this app’s public HTTPS base URL.</li>
             </ul>
             <p className="mt-2 text-muted-foreground">Secret values stay server-side and are never shown. Configure the Twilio number’s voice webhook to POST to <code>/api/voice/incoming</code>.</p>
+            <div className="mt-3 flex flex-wrap items-center gap-3">
+              <Button type="button" size="sm" variant="outline" disabled={checkingTelephony} onClick={checkTelephony}>
+                {checkingTelephony ? <Loader2 size={14} className="mr-2 animate-spin" /> : <PhoneCall size={14} className="mr-2" />}
+                Verify and link number
+              </Button>
+              <p className="text-xs text-muted-foreground">
+                Checks Twilio’s live account. It links a number only when Twilio confirms it and the Parsley phone assistant is unambiguous; conflicting mappings are never overwritten.
+              </p>
+            </div>
+            {telephonyCheckError && <p role="alert" className="mt-3 text-sm text-destructive">{telephonyCheckError}</p>}
+            {telephonyCheck && (
+              <div className="mt-4 rounded-md border bg-background/70 p-3 text-sm" aria-live="polite" data-testid="telephony-readiness-result">
+                <p className={cn("font-semibold", telephonyCheck.liveInboundReady ? "text-emerald-600" : "text-amber-600")}>
+                  {telephonyCheck.liveInboundReady ? "Ready for an inbound call test" : "Inbound call test is not ready"}
+                  {telephonyCheck.configuredNumber ? ` · ${telephonyCheck.configuredNumber}` : ""}
+                </p>
+                <ul className="mt-2 grid gap-1 text-muted-foreground sm:grid-cols-2">
+                  <li>Twilio account: {telephonyCheck.accountAuthentication}</li>
+                  <li>OpenAI account: {telephonyCheck.openAiAuthentication}</li>
+                  <li>Number: {telephonyCheck.numberExists ? "found" : "not verified"}</li>
+                  <li>Voice-capable: {telephonyCheck.voiceCapable ? "yes" : "no"}</li>
+                  <li>Inbound webhook: {telephonyCheck.voiceWebhookMatches ? "correct" : "not verified"}</li>
+                  <li>Status callback: {telephonyCheck.statusCallbackMatches ? "correct" : "not verified"}</li>
+                  <li>Parsley mapping: {telephonyCheck.mapping.replaceAll("_", " ")}</li>
+                </ul>
+                {telephonyCheck.blockers.length > 0 && (
+                  <ul className="mt-2 list-disc space-y-1 pl-5 text-amber-700">
+                    {telephonyCheck.blockers.map((blocker, index) => <li key={`${index}-${blocker}`}>{blocker}</li>)}
+                  </ul>
+                )}
+              </div>
+            )}
           </div>
           {isLoading ? (
             <div className="text-center py-20 text-muted-foreground">Loading assistants…</div>
