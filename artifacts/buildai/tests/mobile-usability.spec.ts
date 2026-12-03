@@ -60,7 +60,7 @@ test.describe("responsive CREWON daily workflow", () => {
   test("mobile quick navigation exposes core daily screens with touch-sized links", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/sales");
-    for (const label of ["home", "jobs", "scheduler", "sales", "more"]) {
+    for (const label of ["home", "jobs", "scheduler", "customers", "more"]) {
       const link = page.getByTestId(`mobile-nav-${label}`);
       await expect(link).toBeVisible();
       expect((await link.boundingBox())?.height).toBeGreaterThanOrEqual(58);
