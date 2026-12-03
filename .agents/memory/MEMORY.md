@@ -15,3 +15,4 @@
 - [Workspace access](workspace-access.md) — businesses are private workspaces with invited, role-based members; business contact emails stay separate from user login and invitation addresses.
 - [Drizzle schema drift](drizzle-schema-drift.md) — avoid force-pushing the whole schema when legacy tables trigger interactive conflicts; apply verified additive changes only.
 - [Outbound delivery safety](outbound-delivery-safety.md) — uncertain sends are not confirmed failures; reconcile before retrying to prevent duplicate customer messages.
+- [Disposable PostgreSQL execution](disposable-local-postgres.md) — prove live local DB identity before writes; track server lifetime and keep app configuration untouched.

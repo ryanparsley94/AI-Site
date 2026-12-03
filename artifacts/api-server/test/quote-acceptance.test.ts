@@ -172,6 +172,18 @@ test("Public quote responses preserve privacy, status, locking and revision safe
 
 test("Customer-approved quote becomes one job and one invoice with original totals", async () => {
   const quote = await create();
+  // Exercise the contractor review transition, not only a pre-reviewed fixture.
+  const draft = await request(`/quotes/${quote.id}`, "PATCH", {
+    status: "draft", revision: quote.revision,
+  });
+  assert.equal(draft.status, 200);
+  assert.equal(draft.body.status, "draft");
+  assert.equal((await request(`/quotes/${quote.id}/acceptance-link`, "POST")).status, 409);
+  const reviewed = await request(`/quotes/${quote.id}`, "PATCH", {
+    status: "reviewed", revision: draft.body.revision,
+  });
+  assert.equal(reviewed.status, 200);
+  assert.equal(reviewed.body.status, "reviewed");
   const token = await share(quote.id);
   const publicPage = await request(`/public/quotes/${token}`);
   assert.equal(publicPage.status, 200);
@@ -193,6 +205,9 @@ test("Customer-approved quote becomes one job and one invoice with original tota
   assert.equal(job.status, 200);
   assert.equal(job.body.status, "scheduled");
   assert.equal(job.body.contactName, "Test customer");
+  assert.equal(job.body.contactPhone, "07000000000");
+  assert.equal(job.body.address, "Test site");
+  assert.equal(job.body.scheduledAt, scheduledAt);
   assert.equal(job.body.estimatedValue, 24);
   jobIds.push(job.body.id);
 
