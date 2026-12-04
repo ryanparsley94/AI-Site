@@ -15,6 +15,7 @@ import {
   Inbox,
   Receipt,
   ClipboardList,
+  ListChecks,
   Database,
   CreditCard,
   WandSparkles,
@@ -34,6 +35,7 @@ const navGroups = [
       { href: "/tasks", label: "Tasks", icon: ClipboardList },
       { href: "/calls", label: "Enquiries", icon: Phone },
       { href: "/sales", label: "Sales", icon: BriefcaseBusiness },
+      { href: "/follow-ups", label: "Follow-ups", icon: ListChecks },
     ],
   },
   {
