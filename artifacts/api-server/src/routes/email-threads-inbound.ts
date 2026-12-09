@@ -286,8 +286,7 @@ router.post("/email-threads/inbound", async (req, res): Promise<void> => {
   // Step 3: Atomically claim this email_id by inserting a "processing" placeholder.
   //
   // The unique constraint on messageId is the authoritative duplicate gate.
-  // By inserting BEFORE fetching the body, drafting AI, or sending a reply,
-  // we guarantee that only one process ever sends a response to any given email.
+  // Claim the event before fetching the body or drafting to prevent duplicate inbox records.
   // Concurrent Svix retries or duplicate deliveries hit the unique constraint
   // immediately and are acknowledged without doing any work.
   let claimedRowId: number;
@@ -320,16 +319,7 @@ router.post("/email-threads/inbound", async (req, res): Promise<void> => {
     return;
   }
 
-  // We now hold exclusive ownership of this email_id.
-  //
-  // CRITICAL: once sendEmailReply() is called (even if it returns false due to a
-  // provider error), we must NOT delete the claim row. Deleting it would allow a
-  // Resend retry to reclaim and re-send, producing a duplicate reply.
-  //
-  // The claim row is only safe to delete when the error occurs STRICTLY BEFORE
-  // any send attempt, meaning no email could possibly have been dispatched.
-  let sendAttempted = false;
-
+  // This webhook only records and drafts; it never sends a reply.
   try {
     // Step 4: Fetch full email body from Resend receiving API.
     // The webhook envelope carries only metadata (email_id, from, subject).
@@ -391,25 +381,13 @@ router.post("/email-threads/inbound", async (req, res): Promise<void> => {
     // Step 6: Draft AI reply
     const aiReply = await draftAiReply(subject, bodyText, fromName, fromEmail);
 
-    // Step 7: Auto-send if configured.
-    // Set sendAttempted = true BEFORE calling the provider so that any crash
-    // or exception after this point does not delete the dedup guard.
-    const company = await getOrCreateCompany();
-    let finalStatus = "pending";
-    if (company.emailAutoSend && aiReply) {
-      sendAttempted = true;
-      const sent = await sendEmailReply(fromEmail, fromName, subject, aiReply);
-      if (sent) finalStatus = "sent";
-      // Send failure keeps the thread pending for manual approval
-    }
-
-    // Step 8: Update the placeholder with full data and final status
+    // Save for explicit approval in the inbox.
     await db
       .update(emailThreadsTable)
       .set({
         bodyText,
         bodyHtml,
-        status: finalStatus,
+        status: "pending",
         aiReply,
         contactId,
       })
@@ -418,22 +396,11 @@ router.post("/email-threads/inbound", async (req, res): Promise<void> => {
     res.json({ ok: true });
   } catch (err) {
     logger.error({ err }, "Email inbound processing error");
-    if (!sendAttempted) {
-      // No email was sent; safe to release the claim so Resend can retry.
-      try {
-        await db.delete(emailThreadsTable).where(eq(emailThreadsTable.id, claimedRowId));
-      } catch (delErr) {
-        logger.warn({ err: delErr }, "Could not clean up processing placeholder");
-      }
-    } else {
-      // sendAttempted is true: the provider call was made (outcome unknown if we
-      // crashed mid-call). Leave the "processing" row as a permanent dedup guard
-      // so a Resend retry hits the unique constraint and is acknowledged without
-      // sending again. Operators can inspect processing rows to investigate.
-      logger.error(
-        { claimedRowId },
-        "Email may have been sent but state could not be persisted — leaving processing row to prevent duplicate sends"
-      );
+    // No provider send is possible here, so releasing the claim permits an inbound retry.
+    try {
+      await db.delete(emailThreadsTable).where(eq(emailThreadsTable.id, claimedRowId));
+    } catch (delErr) {
+      logger.warn({ err: delErr }, "Could not clean up processing placeholder");
     }
     res.status(500).json({ error: "Internal error" });
   }
