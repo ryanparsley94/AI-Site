@@ -88,7 +88,7 @@ export function QuoteEditor({ init, company, onBack, onOpen }: {
     if (!response.ok || !result?.workflow || typeof result.title !== "string" || !result.title.trim()) {
       throw new Error(result?.error || "Could not prepare an AI quote preview. Try again.");
     }
-    if (result.revision !== quote.revision) throw new Error("Reload the quote before creating another preview.");
+    if (typeof result.revision !== "number" || result.revision !== quote.revision) throw new Error("Reload the quote before creating another preview.");
     return {
       title: result.title,
       revision: result.revision,
