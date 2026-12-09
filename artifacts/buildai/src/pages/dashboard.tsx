@@ -115,7 +115,7 @@ function PanelTitle({
         <h2 className="mt-1 text-lg font-semibold tracking-[-.025em] text-foreground">{title}</h2>
       </div>
       {href && (
-        <Link href={href} className="mt-1 inline-flex items-center gap-1 text-xs font-medium text-muted-foreground hover:text-primary">
+        <Link href={href} className="inline-flex min-h-11 shrink-0 items-center gap-1 text-sm font-medium text-foreground hover:text-primary">
           {action || "Open"} <ArrowUpRight size={12} />
         </Link>
       )}
@@ -177,6 +177,15 @@ export default function Dashboard() {
         .slice(0, 6),
     [jobs],
   );
+
+  const now = Date.now();
+  const nextJob = jobsQuery.isSuccess
+    ? jobs.filter(job => job.status === "scheduled" && Date.parse(job.scheduledAt) >= now)
+        .sort((a, b) => Date.parse(a.scheduledAt) - Date.parse(b.scheduledAt) || a.id - b.id)[0]
+    : undefined;
+  const nextJobWhen = nextJob
+    ? new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/London", weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }).format(new Date(nextJob.scheduledAt))
+    : null;
 
   const overdueInvoices = useMemo(
     () => invoices.filter((invoice) => invoice.status === "sent" && parseISO(invoice.dueDate) < startOfDay(new Date())),
@@ -281,42 +290,31 @@ export default function Dashboard() {
   };
 
   return (
-    <main className="crew-control-centre min-h-[100dvh] bg-background" data-testid="page-dashboard">
+    <main className="crew-control-centre min-h-[100dvh] bg-background pb-24 lg:pb-8" data-testid="page-dashboard">
       <div className="border-b border-white/8 bg-[radial-gradient(circle_at_85%_-20%,rgba(54,198,213,.12),transparent_32%)]">
         <div className="mx-auto max-w-[1500px] px-4 pb-6 pt-5 sm:px-6 lg:px-8">
           <div className="flex flex-col gap-5 xl:flex-row xl:items-end xl:justify-between">
             <div>
               <div className="flex flex-wrap items-center gap-2">
-                <span className="font-mono text-[10px] font-semibold uppercase tracking-[.2em] text-primary">CREWON // CONTROL CENTRE</span>
+                <span className="font-mono text-[10px] font-semibold uppercase tracking-[.2em] text-primary">CREWON</span>
                 <span className="text-border">/</span>
                 <span className="text-xs text-muted-foreground">{companyQuery.isLoading ? "Loading workspace…" : company?.name || "Business workspace"}</span>
               </div>
               <h1 className="mt-3 font-serif text-3xl font-semibold tracking-[-.055em] text-foreground sm:text-[2.3rem]">
-                Run the business from here.
+                Control Centre
               </h1>
-              <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-muted-foreground">
-                <span>{londonDate.format(new Date())}</span>
-                <span className="hidden h-3 w-px bg-border sm:block" />
-                <span className="inline-flex items-center gap-2">
-                  <StatusDot active={phoneReady} />
-                  {phoneReady ? "AI receptionist configured" : "AI receptionist needs attention"}
-                </span>
-                <span className="inline-flex items-center gap-2">
-                  <StatusDot active={emailReady} />
-                  {emailReady ? "Email connected" : "Email setup incomplete"}
-                </span>
-              </div>
+              <p className="mt-1 text-sm text-foreground/80">{londonDate.format(new Date())}</p>
             </div>
 
-            <div className="flex flex-wrap gap-2">
-              <Link href="/jobs" className="inline-flex min-h-11 items-center gap-2 rounded-md bg-primary px-4 text-sm font-semibold text-primary-foreground hover:bg-primary/90">
+            <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap" aria-label="Quick actions">
+              <Link href="/jobs?create=1" className="inline-flex min-h-11 items-center gap-2 rounded-md bg-primary px-4 text-sm font-semibold text-primary-foreground hover:bg-primary/90">
                 <Plus size={16} /> New job
               </Link>
               <Link href="/quotes" className="inline-flex min-h-11 items-center gap-2 rounded-md border border-border bg-card/60 px-4 text-sm font-medium hover:border-primary/50">
-                <FileText size={15} /> Quote
+                <FileText size={15} /> Quotes
               </Link>
               <Link href="/invoices" className="inline-flex min-h-11 items-center gap-2 rounded-md border border-border bg-card/60 px-4 text-sm font-medium hover:border-primary/50">
-                <ReceiptText size={15} /> Invoice
+                <ReceiptText size={15} /> Invoices
               </Link>
               <Link href="/calls" className="inline-flex min-h-11 items-center gap-2 rounded-md border border-border bg-card/60 px-4 text-sm font-medium hover:border-primary/50">
                 <Phone size={15} /> Enquiries
@@ -327,33 +325,27 @@ export default function Dashboard() {
       </div>
 
       <div className="mx-auto max-w-[1500px] px-4 pb-12 sm:px-6 lg:px-8">
-        <section className="-mt-px grid overflow-hidden border border-border bg-card/80 shadow-[0_18px_60px_rgba(0,0,0,.12)] sm:grid-cols-2 xl:grid-cols-4">
-          <Metric
-            label="Calls today"
-            value={summaryQuery.isSuccess && summary?.callsToday != null ? String(summary.callsToday) : "—"}
-            meta={summaryQuery.isError ? "Calls data unavailable" : !summaryQuery.isSuccess || summary?.missedCallsToday == null ? "Waiting for calls data" : summary.missedCallsToday ? `${summary.missedCallsToday} missed` : "No missed calls recorded"}
-            href="/calls"
-            alert={summaryQuery.isSuccess && Boolean(summary?.missedCallsToday)}
-          />
-          <Metric
-            label="Jobs today"
-            value={jobsQuery.isSuccess ? String(todayJobs.length) : "—"}
-            meta={jobsQuery.isError ? "Jobs data unavailable" : !jobsQuery.isSuccess ? "Waiting for jobs data" : summaryQuery.isSuccess && summary?.jobsThisWeek != null ? `${summary.jobsThisWeek} booked this week` : "Weekly total unavailable"}
-            href="/schedule"
-          />
-          <Metric
-            label="Cash outstanding"
-            value={invoicesQuery.isSuccess ? formatCurrency(outstanding) : "—"}
-            meta={invoicesQuery.isError ? "Invoices data unavailable" : !invoicesQuery.isSuccess ? "Waiting for invoices data" : overdueInvoices.length ? `${overdueInvoices.length} overdue invoice${overdueInvoices.length === 1 ? "" : "s"}` : "Nothing overdue"}
-            href="/invoices"
-            alert={invoicesQuery.isSuccess && overdueInvoices.length > 0}
-          />
-          <Metric
-            label="Quote pipeline"
-            value={quotesQuery.isSuccess ? String(sentQuotes.length) : "—"}
-            meta={quotesQuery.isError ? "Quotes data unavailable" : !quotesQuery.isSuccess ? "Waiting for quotes data" : `${acceptedQuotes.length} accepted · ${quotes.length} total`}
-            href="/quotes"
-          />
+        <section aria-labelledby="control-next-job" data-testid="control-next-job" className="mt-4 rounded-lg border border-primary/35 bg-card px-4 py-4 sm:px-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0 flex-1">
+              <h2 id="control-next-job" className="text-sm font-semibold text-primary">Next job</h2>
+              {jobsQuery.isError ? (
+                <p className="mt-1 text-base font-semibold">Could not load your schedule.</p>
+              ) : !jobsQuery.isSuccess ? (
+                <p className="mt-1 text-base">Loading your schedule…</p>
+              ) : nextJob ? (
+                <>
+                  <p className="mt-1 break-words text-lg font-semibold leading-tight">{nextJob.title}</p>
+                  <p className="mt-1 text-sm leading-snug text-foreground/85">{nextJobWhen}{nextJob.assignedEngineer ? ` · ${nextJob.assignedEngineer}` : ""}</p>
+                </>
+              ) : (
+                <p className="mt-1 text-base font-semibold">No upcoming jobs scheduled.</p>
+              )}
+            </div>
+            <Link href={nextJob ? `/jobs/${nextJob.id}` : "/schedule"} className="inline-flex min-h-11 shrink-0 items-center gap-2 rounded-md border border-border px-3 text-sm font-semibold text-foreground hover:border-primary">
+              {nextJob ? "Open job" : "View schedule"} <ArrowRight size={15} aria-hidden="true" />
+            </Link>
+          </div>
         </section>
 
         {failedQueries.length > 0 && (
@@ -368,11 +360,13 @@ export default function Dashboard() {
           <div className="space-y-6">
             <section className="border border-border bg-card/65">
               <div className="border-b border-border px-4 py-4 sm:px-5">
-                <PanelTitle kicker="01 / Action queue" title="Needs your attention" href="/tasks" action="Open tasks" />
+                <PanelTitle kicker="To do" title="Needs your attention" href="/tasks" action="Open tasks" />
               </div>
               <div data-testid="control-attention-list">
                 {callsQuery.isLoading || invoicesQuery.isLoading || quotesQuery.isLoading || readinessQuery.isLoading ? (
                   <div className="px-5"><LoadingRows count={4} /></div>
+                ) : attentionItems.length === 0 && [callsQuery, invoicesQuery, quotesQuery, readinessQuery].some(query => query.isError) ? (
+                  <p className="px-5 py-6 text-sm text-foreground">Some items could not be checked. Retry the failed sections above.</p>
                 ) : attentionItems.length === 0 ? (
                   <div className="flex items-center gap-3 px-5 py-8">
                     <div className="flex h-9 w-9 items-center justify-center border border-primary/30 bg-primary/8 text-primary">
@@ -403,7 +397,7 @@ export default function Dashboard() {
                         </div>
                         <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-2">
-                            <span className="truncate text-sm font-medium">{item.title}</span>
+                            <span className="break-words text-sm font-semibold">{item.title}</span>
                             <span className={`px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-wide ${
                               item.tone === "critical"
                                 ? "bg-destructive/10 text-destructive"
@@ -412,7 +406,7 @@ export default function Dashboard() {
                                   : "bg-muted text-muted-foreground"
                             }`}>{item.label}</span>
                           </div>
-                          <p className="mt-0.5 truncate text-xs text-muted-foreground">{item.detail}</p>
+                          <p className="mt-0.5 break-words text-sm text-foreground/80">{item.detail}</p>
                         </div>
                         <div className="flex items-center gap-2">
                           <span className="hidden font-mono text-[10px] text-muted-foreground sm:inline">0{index + 1}</span>
@@ -427,10 +421,12 @@ export default function Dashboard() {
 
             <section className="border border-border bg-card/65">
               <div className="border-b border-border px-4 py-4 sm:px-5">
-                <PanelTitle kicker="02 / Run sheet" title="Today on site" href="/schedule" action="Open scheduler" />
+                <PanelTitle kicker="Schedule" title="Today on site" href="/schedule" action="View schedule" />
               </div>
               {jobsQuery.isLoading ? (
                 <div className="px-5"><LoadingRows count={3} /></div>
+              ) : jobsQuery.isError ? (
+                <p className="px-5 py-6 text-sm text-foreground">Today’s jobs could not be loaded.</p>
               ) : todayJobs.length === 0 ? (
                 <div className="px-5 py-8">
                   <p className="text-sm font-semibold">No jobs scheduled today</p>
@@ -633,6 +629,34 @@ export default function Dashboard() {
             </div>
           </aside>
         </div>
+        <section aria-label="Business totals" className="mt-6 grid grid-cols-2 overflow-hidden border border-border bg-card/80 shadow-[0_18px_60px_rgba(0,0,0,.12)] xl:grid-cols-4">
+          <Metric
+            label="Calls today"
+            value={summaryQuery.isSuccess && summary?.callsToday != null ? String(summary.callsToday) : "—"}
+            meta={summaryQuery.isError ? "Calls data unavailable" : !summaryQuery.isSuccess || summary?.missedCallsToday == null ? "Waiting for calls data" : summary.missedCallsToday ? `${summary.missedCallsToday} missed` : "No missed calls recorded"}
+            href="/calls"
+            alert={summaryQuery.isSuccess && Boolean(summary?.missedCallsToday)}
+          />
+          <Metric
+            label="Jobs today"
+            value={jobsQuery.isSuccess ? String(todayJobs.length) : "—"}
+            meta={jobsQuery.isError ? "Jobs data unavailable" : !jobsQuery.isSuccess ? "Waiting for jobs data" : summaryQuery.isSuccess && summary?.jobsThisWeek != null ? `${summary.jobsThisWeek} booked this week` : "Weekly total unavailable"}
+            href="/schedule"
+          />
+          <Metric
+            label="Cash outstanding"
+            value={invoicesQuery.isSuccess ? formatCurrency(outstanding) : "—"}
+            meta={invoicesQuery.isError ? "Invoices data unavailable" : !invoicesQuery.isSuccess ? "Waiting for invoices data" : overdueInvoices.length ? `${overdueInvoices.length} overdue invoice${overdueInvoices.length === 1 ? "" : "s"}` : "Nothing overdue"}
+            href="/invoices"
+            alert={invoicesQuery.isSuccess && overdueInvoices.length > 0}
+          />
+          <Metric
+            label="Quote pipeline"
+            value={quotesQuery.isSuccess ? String(sentQuotes.length) : "—"}
+            meta={quotesQuery.isError ? "Quotes data unavailable" : !quotesQuery.isSuccess ? "Waiting for quotes data" : `${acceptedQuotes.length} accepted · ${quotes.length} total`}
+            href="/quotes"
+          />
+        </section>
       </div>
     </main>
   );
