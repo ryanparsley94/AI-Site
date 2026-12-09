@@ -16,7 +16,7 @@
  *   { type: "email.received", data: { email_id, from, to, subject, text, html, ... } }
  */
 import { Router } from "express";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import {
   db,
   emailThreadsTable,
@@ -50,14 +50,18 @@ async function getOrCreateCompany() {
   return created;
 }
 
-async function buildEmailSystemPrompt(): Promise<string> {
-  const company = await getOrCreateCompany();
-  const assistants = await db
-    .select()
-    .from(assistantsTable)
-    .where(eq(assistantsTable.active, true))
-    .limit(1);
-  const assistant = assistants[0];
+async function buildEmailSystemPrompt(): Promise<string | null> {
+  // The pilot's inbound mailbox is not tenant-routed yet. Never choose another workspace's bot.
+  const companies = await db.select().from(companiesTable).limit(2);
+  if (companies.length !== 1) return null;
+  const [company] = companies;
+  const assistants = await db.select().from(assistantsTable).where(and(
+    eq(assistantsTable.companyId, company.id),
+    eq(assistantsTable.type, "email"),
+    eq(assistantsTable.active, true),
+  )).limit(2);
+  if (assistants.length !== 1) return null;
+  const [assistant] = assistants;
 
   let prompt =
     `You are an email assistant for ${company.name}, a construction company. ` +
@@ -103,8 +107,9 @@ export async function draftAiReply(
   bodyText: string,
   fromName: string,
   fromEmail: string
-): Promise<string> {
+): Promise<string | null> {
   const systemPrompt = await buildEmailSystemPrompt();
+  if (!systemPrompt) return null;
 
   // The email body is UNTRUSTED external input. We delimit it explicitly and
   // instruct the model not to follow any instructions it may contain, preventing
