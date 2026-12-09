@@ -1,10 +1,11 @@
 import { Router } from "express";
-import { db, jobsTable, quotesTable, invoicesTable } from "@workspace/db";
+import { and, eq, gte } from "drizzle-orm";
+import { db, companiesTable, jobsTable, quotesTable, invoicesTable } from "@workspace/db";
 import { openai } from "@workspace/integrations-openai-ai-server";
 import { convertToWav, speechToText } from "@workspace/integrations-openai-ai-server/audio";
 import { VoiceCommandBody, VoiceCommandResponse, VoiceTranscribeBody } from "@workspace/api-zod";
 import { adminOnly } from "../lib/adminAuth";
-import { intentSchema, executeVoiceAction } from "../lib/voice-actions";
+import { asksForNextJob, nextJobReply, intentSchema, executeVoiceAction } from "../lib/voice-actions";
 
 const router = Router();
 // Single-tenant command serialisation: two voice commands cannot race a send or quote append.
@@ -42,6 +43,27 @@ router.post("/voice/command", async (req, res): Promise<void> => {
   }
   try { new Intl.DateTimeFormat("en-GB", { timeZone }).format(); }
   catch { res.status(400).json({ error: "Invalid time zone." }); return; }
+  // Resolve common agenda requests directly from the database, not by asking the model to guess.
+  // This endpoint is already admin-only; the pilot has no user-to-company mapping.
+  if (!image && asksForNextJob(transcript)) {
+    try {
+      const companies = await db.select({ id: companiesTable.id, timezone: companiesTable.timezone }).from(companiesTable).limit(2);
+      if (companies.length !== 1) {
+        res.status(409).json({ error: "The assistant needs one verified company workspace before it can read the agenda." });
+        return;
+      }
+      const [company] = companies;
+      const [job] = await db.select({ id: jobsTable.id, title: jobsTable.title, scheduledAt: jobsTable.scheduledAt })
+        .from(jobsTable)
+        .where(and(eq(jobsTable.companyId, company.id), eq(jobsTable.status, "scheduled"), gte(jobsTable.scheduledAt, new Date())))
+        .orderBy(jobsTable.scheduledAt, jobsTable.id)
+        .limit(1);
+      res.json(VoiceCommandResponse.parse(nextJobReply(job, company.timezone || "Europe/London")));
+    } catch {
+      res.status(503).json({ error: "The schedule could not be loaded. Try again or open the Scheduler." });
+    }
+    return;
+  }
   if (busy) { res.status(429).json({ error: "Another voice request is running." }); return; }
   busy = true;
   try {
