@@ -26,3 +26,24 @@ test("Control Centre puts the next visit and quick actions ahead of totals on a 
   await expect(totals).toContainText("Invoices data unavailable");
   expect((await next.boundingBox())!.y).toBeLessThan((await totals.boundingBox())!.y);
 });
+
+test("a missed enquiry suggests review and can be dismissed without a write", async ({ page }) => {
+  const writes: string[] = [];
+  await page.route("**/api/**", async route => {
+    const request = route.request();
+    if (request.method() !== "GET") writes.push(request.method());
+    const path = new URL(request.url()).pathname;
+    if (path === "/api/auth/check") return route.fulfill({ json: { authenticated: true } });
+    if (path === "/api/company") return route.fulfill({ json: { name: "Example Electrical" } });
+    if (path === "/api/calls") return route.fulfill({ json: [{ id: 21, callerName: "Example caller", status: "missed", reviewed: false }] });
+    if (path.includes("summary") || path.includes("readiness")) return route.fulfill({ status: 503, json: { error: "Unavailable" } });
+    return route.fulfill({ json: [] });
+  });
+  await page.goto("/dashboard");
+  const suggestion = page.getByTestId("control-suggestion");
+  await expect(suggestion).toContainText("Review an enquiry");
+  await expect(suggestion.getByRole("link", { name: "Review" })).toHaveAttribute("href", "/calls/21");
+  await suggestion.getByRole("button", { name: "Dismiss" }).click();
+  await expect(suggestion).toHaveCount(0);
+  expect(writes).toEqual([]);
+});

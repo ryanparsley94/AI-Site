@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import {
   useGetCompany,
   useGetDashboardSummary,
@@ -137,6 +137,7 @@ function LoadingRows({ count = 3 }: { count?: number }) {
 }
 
 export default function Dashboard() {
+  const [suggestionDismissed, setSuggestionDismissed] = useState(false);
   const companyQuery = useGetCompany();
   const summaryQuery = useGetDashboardSummary();
   const readinessQuery = useGetPilotReadiness<PilotReadiness>();
@@ -273,6 +274,12 @@ export default function Dashboard() {
     return items.slice(0, 8);
   }, [calls, overdueInvoices, sentQuotes, activePhoneAssistant, phoneReady, emailReady]);
 
+  // Only suggest actions backed by data that actually loaded. Review never sends or changes records.
+  const suggestedAction = suggestionDismissed ? undefined : (
+    (invoicesQuery.isSuccess ? attentionItems.find(item => item.icon === "invoice") : undefined) ??
+    (callsQuery.isSuccess ? attentionItems.find(item => item.icon === "call") : undefined)
+  );
+
   const failedQueries = [
     { label: "Company", query: companyQuery },
     { label: "Overview", query: summaryQuery },
@@ -347,6 +354,24 @@ export default function Dashboard() {
             </Link>
           </div>
         </section>
+
+        {suggestedAction && (
+          <section aria-labelledby="control-next-step" data-testid="control-suggestion" className="mt-4 rounded-lg border border-primary/30 bg-card px-4 py-4 sm:px-5">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="min-w-0 flex-1">
+                <h2 id="control-next-step" className="text-sm font-semibold text-primary">Suggested next step</h2>
+                <p className="mt-1 break-words text-base font-semibold">
+                  {suggestedAction.icon === "invoice" ? "Review an overdue invoice" : "Review an enquiry"}
+                </p>
+                <p className="mt-1 break-words text-sm text-foreground/80">{suggestedAction.title}</p>
+              </div>
+              <div className="flex shrink-0 items-center gap-2">
+                <Link href={suggestedAction.href} className="inline-flex min-h-11 items-center rounded-md border border-border px-3 text-sm font-semibold text-foreground hover:border-primary">Review</Link>
+                <button type="button" onClick={() => setSuggestionDismissed(true)} className="min-h-11 rounded-md px-2 text-sm font-medium text-foreground/80 hover:text-primary">Dismiss</button>
+              </div>
+            </div>
+          </section>
+        )}
 
         {failedQueries.length > 0 && (
           <div className="mt-4 flex flex-wrap items-center gap-2 border border-amber-400/25 bg-amber-400/5 px-4 py-3 text-xs text-muted-foreground">
