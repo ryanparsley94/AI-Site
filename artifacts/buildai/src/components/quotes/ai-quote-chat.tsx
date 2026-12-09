@@ -4,7 +4,10 @@ import { AlertTriangle, Check, CircleHelp, Mic, MicOff, RotateCcw, Send, Sparkle
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 
-type PreviewResult = {
+export type AiQuoteProposal = {
+  title: string;
+  revision: number;
+  summary?: string;
   workflow: QuoteWorkflow;
   warnings: string[];
   priceReviewRequired: boolean;
@@ -48,7 +51,7 @@ type SpeechWindow = Window & {
 };
 
 type PendingProposal = {
-  workflow: QuoteWorkflow;
+  result: AiQuoteProposal;
   messageId: number;
 };
 
@@ -92,12 +95,13 @@ function getSpeechConstructor(): SpeechRecognitionConstructorLike | undefined {
 
 export type AiQuoteChatProps = {
   workflow: QuoteWorkflow;
+  title: string;
   busy: boolean;
-  onPreview: (instruction: string) => Promise<PreviewResult>;
-  onAccept: (workflow: QuoteWorkflow) => Promise<void>;
+  onPreview: (instruction: string) => Promise<AiQuoteProposal>;
+  onAccept: (proposal: AiQuoteProposal) => Promise<void>;
 };
 
-export function AiQuoteChat({ workflow, busy, onPreview, onAccept }: AiQuoteChatProps) {
+export function AiQuoteChat({ workflow, title, busy, onPreview, onAccept }: AiQuoteChatProps) {
   const [input, setInput] = useState("");
   const [messages, setMessages] = useState<Message[]>([]);
   const [pending, setPending] = useState<PendingProposal | null>(null);
@@ -136,17 +140,22 @@ export function AiQuoteChat({ workflow, busy, onPreview, onAccept }: AiQuoteChat
         {
           id: messageId,
           role: "assistant",
-          summary: "A draft preview is ready. Review the proposed changes before applying them.",
-          changes: summarizeChanges(workflow, result.workflow),
+          summary: result.summary || "A draft preview is ready. Review the proposed changes before applying them.",
+          changes: [
+            ...(title !== result.title ? [`Title: ${result.title}`] : []),
+            ...summarizeChanges(workflow, result.workflow).filter(change =>
+              title === result.title || change !== "No differences detected in the quote."),
+          ],
           warnings: result.warnings,
           priceReviewRequired: result.priceReviewRequired,
           proposal: true,
         },
       ]);
-      setPending({ workflow: result.workflow, messageId });
+      setPending({ result, messageId });
     } catch (error: unknown) {
       const message = error instanceof Error ? error.message : "The preview could not be prepared. Try again.";
       setRequestError(message);
+      setInput(current => current || instruction);
       setMessages(current => [
         ...current,
         {
@@ -164,11 +173,11 @@ export function AiQuoteChat({ workflow, busy, onPreview, onAccept }: AiQuoteChat
   };
 
   const acceptProposal = async () => {
-    if (!pending) return;
+    if (!pending || busy || isApplying) return;
     setIsApplying(true);
     setRequestError("");
     try {
-      await onAccept(pending.workflow);
+      await onAccept(pending.result);
     } catch (error: unknown) {
       setRequestError(error instanceof Error ? error.message : "The revision could not be saved. Your current draft is unchanged.");
       setIsApplying(false);
@@ -298,9 +307,9 @@ export function AiQuoteChat({ workflow, busy, onPreview, onAccept }: AiQuoteChat
               {message.proposal && pending?.messageId === message.id && (
                 <div className="mt-3 rounded-lg border border-primary/20 bg-card/60 p-3" data-testid="ai-quote-proposal-details">
                   <p className="mb-2 text-[10px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">Proposed quote — review before applying</p>
-                  <p className="whitespace-pre-wrap text-xs leading-relaxed text-secondary">{pending.workflow.scope || "No scope text"}</p>
+                  <p className="whitespace-pre-wrap text-xs leading-relaxed text-secondary">{pending.result.workflow.scope || "No scope text"}</p>
                   <div className="mt-3 space-y-3">
-                    {pending.workflow.sections.map(section => (
+                    {pending.result.workflow.sections.map(section => (
                       <div key={section.id}>
                         <p className="text-xs font-semibold text-secondary">{section.title}</p>
                         {section.items.length === 0 ? <p className="mt-1 text-xs text-muted-foreground">No line items</p> : (
@@ -317,10 +326,10 @@ export function AiQuoteChat({ workflow, busy, onPreview, onAccept }: AiQuoteChat
                     ))}
                   </div>
                   <div className="mt-3 grid gap-1 border-t border-border/70 pt-2 text-xs sm:grid-cols-2">
-                    <p>Assumptions: {pending.workflow.assumptions || "None stated"}</p>
-                    <p>Exclusions: {pending.workflow.exclusions || "None stated"}</p>
+                    <p>Assumptions: {pending.result.workflow.assumptions || "None stated"}</p>
+                    <p>Exclusions: {pending.result.workflow.exclusions || "None stated"}</p>
                     {(() => {
-                      const totals = getTotals(pending.workflow);
+                      const totals = getTotals(pending.result.workflow);
                       return totals ? (
                         <div className="sm:col-span-2 rounded-md bg-background/70 p-2 tabular-nums">
                           <p>Subtotal {gbp(totals.subtotal)} · VAT {gbp(totals.vatAmount)}</p>
@@ -357,7 +366,7 @@ export function AiQuoteChat({ workflow, busy, onPreview, onAccept }: AiQuoteChat
                   <Button type="button" variant="outline" className="h-10" onClick={discardProposal} disabled={isApplying} aria-label="Discard proposed quote changes">
                     <X className="mr-1.5 h-4 w-4" aria-hidden="true" />Discard
                   </Button>
-                  <Button type="button" className="h-10" onClick={acceptProposal} disabled={isApplying} aria-label="Accept proposed quote changes">
+                  <Button type="button" className="h-10" onClick={acceptProposal} disabled={busy || isApplying} aria-label="Accept proposed quote changes">
                     <Check className="mr-1.5 h-4 w-4" aria-hidden="true" />{isApplying ? "Saving revision…" : "Accept changes"}
                   </Button>
                 </div>

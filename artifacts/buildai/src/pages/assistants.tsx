@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import {
   useListAssistants,
+  useGetPilotReadiness,
   useCreateAssistant,
   useGetAssistant,
   useUpdateAssistant,
@@ -28,6 +29,7 @@ import {
 } from "@workspace/api-client-react";
 import type { AssistantTrainingCategory, AssistantTraining, Assistant } from "@workspace/api-client-react";
 import { useQueryClient } from "@tanstack/react-query";
+import { Link } from "wouter";
 import {
   Bot, Plus, Trash2, Power, Play, Loader2, Volume2,
   BookOpen, ChevronDown, ChevronUp, Pencil, Send, Sparkles, X,
@@ -78,7 +80,7 @@ const ASSISTANT_TYPES: AssistantTypeConfig[] = [
     value: "email",
     label: "Email Responder",
     icon: Mail,
-    description: "Drafts and sends replies to your incoming emails automatically.",
+    description: "Drafts replies to incoming emails for you to review.",
     colour: "bg-blue-50",
     textColour: "text-blue-700",
     tip: "Your email responder monitors your inbox and drafts intelligent replies based on your services and FAQs.",
@@ -96,10 +98,10 @@ const ASSISTANT_TYPES: AssistantTypeConfig[] = [
     value: "marketing",
     label: "Marketing Assistant",
     icon: TrendingUp,
-    description: "Sends review requests, follow-ups, and win-back messages.",
+    description: "Prepares review requests and follow-ups for your approval.",
     colour: "bg-rose-50",
     textColour: "text-rose-700",
-    tip: "Your marketing assistant automatically follows up with past customers to request reviews and repeat business.",
+    tip: "Review and edit suggested customer follow-ups before sending.",
   },
   {
     value: "scheduling",
@@ -1532,7 +1534,7 @@ function MarketingQueueSection() {
   const pendingCount = drafts.filter((d) => d.status === "pending").length;
 
   return (
-    <div className="mt-8 border rounded-2xl bg-white overflow-hidden">
+    <div id="marketing-queue" className="mt-8 border rounded-2xl bg-card overflow-hidden">
       {/* Section header */}
       <div className="px-5 py-4 border-b bg-rose-50/60 flex items-center justify-between gap-4">
         <div className="flex items-center gap-3 min-w-0">
@@ -1604,7 +1606,14 @@ function MarketingQueueSection() {
 // ─── Main page ────────────────────────────────────────────────────────────────
 
 export default function Assistants() {
-  const { data: assistants = [], isLoading } = useListAssistants();
+  const { data: assistants = [], isLoading, isError: assistantsError } = useListAssistants();
+  const emailReadiness = useGetPilotReadiness();
+  const emailChecks = emailReadiness.data?.checks ?? [];
+  const inbound = emailChecks.find(check => check.id === "email");
+  const outbound = emailChecks.find(check => check.id === "confirmation");
+  const activeEmail = assistants.filter(bot => bot.type === "email" && bot.active);
+  const activeMarketing = assistants.some(bot => bot.type === "marketing" && bot.active);
+  const connectionText = (status?: string) => status === "blocked" ? "Setup needed" : status === "not_verified" ? "Configured · test needed" : status === "verified" ? "Verified" : emailReadiness.isError ? "Status unavailable" : "Checking…";
   const updateAssistant = useUpdateAssistant();
   const deleteAssistant = useDeleteAssistant();
   const queryClient = useQueryClient();
@@ -1703,6 +1712,26 @@ export default function Assistants() {
 
       <div className="flex-1 overflow-auto p-4 sm:p-6">
         <div className="max-w-6xl mx-auto">
+          <section aria-label="Office assistant setup" className="mb-5 grid gap-3 md:grid-cols-2">
+            <div className="rounded-lg border bg-card p-4 text-sm">
+              <h2 className="flex items-center gap-2 text-base font-semibold"><Mail size={17} aria-hidden="true" /> Email Responder</h2>
+              <p className="mt-1 text-foreground/80">
+                {assistantsError ? "Bot status unavailable." : isLoading ? "Checking bot setup…" : activeEmail.length === 1 ? activeEmail[0].name : activeEmail.length ? "Leave only one Email Responder active for this workspace." : "Create or activate an Email Responder first."}
+              </p>
+              <ul className="mt-3 space-y-1">
+                <li>Incoming email: <strong>{connectionText(inbound?.status)}</strong></li>
+                <li>Outgoing email: <strong>{connectionText(outbound?.status)}</strong></li>
+              </ul>
+              <Link href="/email-inbox" className="mt-2 inline-flex min-h-11 items-center font-semibold text-primary underline">Open inbox</Link>
+            </div>
+            <div className="rounded-lg border bg-card p-4 text-sm">
+              <h2 className="flex items-center gap-2 text-base font-semibold"><TrendingUp size={17} aria-hidden="true" /> Marketing Assistant</h2>
+              <p className="mt-1 text-foreground/80">
+                {assistantsError ? "Bot status unavailable." : isLoading ? "Checking bot setup…" : activeMarketing ? "Marketing profile active. Review follow-ups and review requests before they go out." : "Create a Marketing Assistant to configure this role. Existing drafts are still available below."}
+              </p>
+              <a href="#marketing-queue" className="mt-2 inline-flex min-h-11 items-center font-semibold text-primary underline">Review marketing drafts</a>
+            </div>
+          </section>
           <div className={cn("mb-5 rounded-lg border p-4 text-sm", voiceSetup?.openAiApiKey && voiceSetup?.twilioAuthToken && voiceSetup?.voicePublicBaseUrl ? "border-emerald-500/40 bg-emerald-500/5" : "border-amber-500/40 bg-amber-500/5")}>
             <div className="font-semibold">Realtime phone setup</div>
             <ul className="mt-2 space-y-1 text-muted-foreground">
