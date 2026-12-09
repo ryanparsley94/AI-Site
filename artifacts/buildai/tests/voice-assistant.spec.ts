@@ -4,6 +4,7 @@ test.beforeEach(async ({ page }) => {
   await page.route("**/api/**", async route => {
     const path = new URL(route.request().url()).pathname;
     if (path.startsWith("/api/voice/")) return route.fallback();
+    if (path === "/api/assistants") return route.fulfill({ json: [{ id: 22, type: "chat", active: true, name: "Office assistant" }] });
     if (path === "/api/public-demo/options") return route.fulfill({ json: {
       businessName: "Parsley Electrical",
       bots: [{ id: 7, name: "Oliver", defaultVoice: "marin" }],
@@ -23,6 +24,7 @@ test("collapsed global control, text command and clearing on close", async ({ pa
   await page.route("**/api/voice/command", async route => {
     commands++;
     expect(route.request().postDataJSON().transcript).toBe("Today's schedule");
+    expect(route.request().headers()["x-crewon-assistant"]).toBe("22");
     await route.fulfill({ json: { action: "schedule", spokenResponse: "No active jobs today.", navigateTo: "/jobs" } });
   });
   await page.goto("/");
@@ -70,6 +72,7 @@ test("permission denied is visible and a rapid release never sends", async ({ pa
   });
   await page.goto("/jobs");
   await page.getByTestId("button-voice-open").click();
+  await expect(page.getByTestId("button-voice-hold")).toBeEnabled();
   await page.getByTestId("button-voice-hold").dispatchEvent("pointerdown", { pointerId: 1 });
   await expect(page.getByTestId("text-voice-error")).toContainText("denied");
   expect(commands).toBe(0);
@@ -278,4 +281,37 @@ test("British Web Speech recognition sends on release without transcription fall
   await page.getByTestId("button-voice-hold").dispatchEvent("keyup", { key: " " });
   await expect(page.getByTestId("text-voice-response")).toContainText("Smithson job is complete");
   expect(commands).toBe(1);
+});
+
+test("the in-app assistant selects only active Chat Assistants and sends the selected ID", async ({ page }) => {
+  await page.route("**/api/assistants", route => route.fulfill({ json: [
+    { id: 23, type: "phone", active: true, name: "Receptionist" },
+    { id: 24, type: "chat", active: false, name: "Disabled bot" },
+    { id: 25, type: "chat", active: true, name: "Office desk" },
+    { id: 26, type: "chat", active: true, name: "Dispatch desk" },
+  ] }));
+  await page.route("**/api/voice/command", async route => {
+    expect(route.request().headers()["x-crewon-assistant"]).toBe("26");
+    await route.fulfill({ json: { action: "schedule", spokenResponse: "No upcoming jobs." } });
+  });
+  await page.goto("/jobs");
+  await page.getByTestId("button-voice-open").click();
+  const picker = page.getByLabel("Linked Chat Assistant");
+  await expect(picker).not.toContainText("Receptionist");
+  await expect(picker).not.toContainText("Disabled bot");
+  await page.getByTestId("input-voice-text").fill("Next job");
+  await expect(page.getByTestId("button-voice-send")).toBeDisabled();
+  await picker.selectOption("26");
+  await expect(page.getByRole("heading", { name: "Dispatch desk" })).toBeVisible();
+  await page.getByTestId("button-voice-send").click();
+  await expect(page.getByTestId("text-voice-response")).toContainText("No upcoming jobs.");
+});
+
+test("without a Chat Assistant the panel links to setup and cannot send", async ({ page }) => {
+  await page.route("**/api/assistants", route => route.fulfill({ json: [] }));
+  await page.goto("/jobs");
+  await page.getByTestId("button-voice-open").click();
+  await expect(page.getByRole("link", { name: "AI Bots page" })).toHaveAttribute("href", "/assistants");
+  await page.getByTestId("input-voice-text").fill("Next job");
+  await expect(page.getByTestId("button-voice-send")).toBeDisabled();
 });

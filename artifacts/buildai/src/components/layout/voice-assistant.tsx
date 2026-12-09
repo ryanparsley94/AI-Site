@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useLocation } from "wouter";
+import { Link, useLocation } from "wouter";
 import { useQueryClient } from "@tanstack/react-query";
 import { Camera, Image as ImageIcon, Mic, Send, Volume2, X } from "lucide-react";
-import { voiceCommand, voiceTranscribe } from "@workspace/api-client-react";
+import { getListAssistantsQueryKey, useListAssistants, voiceCommand, voiceTranscribe } from "@workspace/api-client-react";
 import type { VoiceCommandResult } from "@workspace/api-client-react";
 import { useVoice } from "@/lib/voice-context";
 
@@ -31,7 +31,12 @@ export default function VoiceAssistant() {
   const [error, setError] = useState<string | null>(null);
   const [heard, setHeard] = useState("");
   const [blocked, setBlocked] = useState(false);
-  const [voice, setVoice] = useState<"alloy" | "echo" | "shimmer">("shimmer");
+  const [preferredAssistantId, setPreferredAssistantId] = useState<number | null>(null);
+  const assistantsQuery = useListAssistants({ query: { queryKey: getListAssistantsQueryKey(), enabled: open } });
+  const chatAssistants = (assistantsQuery.data ?? []).filter(bot => bot.type === "chat" && bot.active);
+  const linkedAssistant = assistantsQuery.isError ? undefined : chatAssistants.find(bot => bot.id === preferredAssistantId) ??
+    (chatAssistants.length === 1 ? chatAssistants[0] : undefined);
+  const linkedAssistantId = linkedAssistant?.id;
 
   const qc = useQueryClient();
   const { setQuoteDraft } = useVoice();
@@ -90,6 +95,7 @@ export default function VoiceAssistant() {
   const submit = useCallback(async (transcript: string) => {
     const t = transcript.trim();
     if (submitting.current) return;
+    if (!linkedAssistantId) { setPhase("idle"); setError("Choose an active Chat Assistant first."); return; }
     if (!t && !imageRef.current) { setPhase("idle"); setError("Nothing to send. Say or type a command, or add a photo."); return; }
     submitting.current = true;
     const g = gen.current;
@@ -100,8 +106,7 @@ export default function VoiceAssistant() {
         ...(t ? { transcript: t } : {}),
         ...(imageRef.current ? { image: imageRef.current } : {}),
         timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-        voice,
-      });
+      }, { headers: { "X-CrewON-Assistant": String(linkedAssistantId) } });
       qc.invalidateQueries({
         predicate: (q) => {
           const k = String(q.queryKey[0] ?? "").toLowerCase();
@@ -124,7 +129,7 @@ export default function VoiceAssistant() {
       submitting.current = false;
       if (g === gen.current) setPhase("idle");
     }
-  }, [qc, setQuoteDraft, play, navigate, voice]);
+  }, [qc, setQuoteDraft, play, navigate, linkedAssistantId]);
 
   const finalize = useCallback(async (g: number, blob: Blob | null) => {
     if (g !== gen.current) return;
@@ -147,7 +152,7 @@ export default function VoiceAssistant() {
   }, [submit]);
 
   const start = useCallback(async () => {
-    if (phase !== "idle" || submitting.current || holding.current) return;
+    if (!linkedAssistantId || phase !== "idle" || submitting.current || holding.current) return;
     holding.current = true;
     setError(null);
     setResult(null);
@@ -244,7 +249,7 @@ export default function VoiceAssistant() {
     setPhase("listening");
     timer.current = window.setTimeout(() => stop(), MAX_MS);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [phase, finalize, releaseMedia, stopAudio]);
+  }, [linkedAssistantId, phase, finalize, releaseMedia, stopAudio]);
 
   const stop = useCallback(() => {
     holding.current = false;
@@ -308,15 +313,31 @@ export default function VoiceAssistant() {
           data-testid="panel-voice"
         >
           <div className="flex items-center justify-between">
-            <h2 className="font-semibold">Voice assistant</h2>
+            <h2 className="font-semibold">{linkedAssistant?.name || "CrewON assistant"}</h2>
             <button onClick={close} aria-label="Close voice assistant" className="p-1.5 rounded-md hover:bg-muted" data-testid="button-voice-close">
               <X size={18} />
             </button>
           </div>
 
+          {assistantsQuery.isLoading ? (
+            <p role="status" className="text-sm text-muted-foreground">Loading your Chat Assistants…</p>
+          ) : assistantsQuery.isError ? (
+            <p role="alert" className="text-sm">Could not load your Chat Assistants. <button type="button" className="min-h-11 underline" onClick={() => void assistantsQuery.refetch()}>Retry</button></p>
+          ) : chatAssistants.length === 0 ? (
+            <p className="text-sm">Create or activate a Chat Assistant on the <Link href="/assistants" onClick={close} className="font-semibold text-primary underline">AI Bots page</Link> to use it here.</p>
+          ) : (
+            <label className="flex flex-wrap items-center justify-between gap-2 text-sm">
+              Linked Chat Assistant
+              <select aria-label="Linked Chat Assistant" value={linkedAssistantId ?? ""} onChange={e => { setPreferredAssistantId(Number(e.target.value) || null); setResult(null); setError(null); stopAudio(); }} disabled={phase !== "idle"} className="min-h-11 max-w-full rounded border bg-background px-2">
+                <option value="" disabled>Choose an assistant</option>
+                {chatAssistants.map(bot => <option key={bot.id} value={bot.id}>{bot.name}</option>)}
+              </select>
+            </label>
+          )}
+
           <button
             type="button"
-            disabled={busy && phase !== "starting"}
+            disabled={!linkedAssistantId || (busy && phase !== "starting")}
             onPointerDown={(e) => { e.currentTarget.setPointerCapture?.(e.pointerId); void start(); }}
             onPointerUp={stop}
             onPointerCancel={cancel}
@@ -346,20 +367,12 @@ export default function VoiceAssistant() {
                 className="flex-1 resize-none rounded-md border bg-background px-3 py-2 text-sm"
                 data-testid="input-voice-text"
               />
-              <button type="button" disabled={phase !== "idle" || (!text.trim() && !image)} onClick={() => void submit(text)} aria-label="Send" className="self-end p-2.5 rounded-md bg-primary text-primary-foreground disabled:opacity-50" data-testid="button-voice-send">
+              <button type="button" disabled={!linkedAssistantId || phase !== "idle" || (!text.trim() && !image)} onClick={() => void submit(text)} aria-label="Send" className="self-end p-2.5 rounded-md bg-primary text-primary-foreground disabled:opacity-50" data-testid="button-voice-send">
                 <Send size={18} />
               </button>
             </div>
           </div>
 
-          <label className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
-            Spoken voice
-            <select value={voice} onChange={e => setVoice(e.target.value as typeof voice)} className="rounded border bg-background px-2 py-1" disabled={phase !== "idle"}>
-              <option value="alloy">Alloy</option>
-              <option value="echo">Edward (Echo)</option>
-              <option value="shimmer">Shimmer</option>
-            </select>
-          </label>
           <div className="flex flex-wrap items-center gap-2">
             <label className="inline-flex items-center gap-1.5 text-xs rounded-md border px-2.5 py-1.5 cursor-pointer hover:bg-muted focus-within:ring-2 ring-ring">
               <ImageIcon size={14} /> Photo
