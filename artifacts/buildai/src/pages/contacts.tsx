@@ -12,7 +12,7 @@ import {
 } from "@workspace/api-client-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { format } from "date-fns";
-import { Search, Mail, Phone, MapPin, Briefcase, Plus, Trash2, Clock, CheckCircle, XCircle, ExternalLink } from "lucide-react";
+import { Search, Mail, Phone, MapPin, Briefcase, Plus, Trash2, Clock, CheckCircle, XCircle, ExternalLink, RefreshCw, Users } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 
 import { Input } from "@/components/ui/input";
@@ -396,17 +396,19 @@ export default function Contacts() {
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [editingId, setEditingId] = useState<number | null>(null);
 
-  const { data: contacts = [], isLoading } = useListContacts(
+  const { data: contacts = [], isLoading, isError, refetch } = useListContacts(
     typeFilter !== "all" ? { type: typeFilter } : {}
   );
   const createContact = useCreateContact();
   const queryClient = useQueryClient();
   const { toast } = useToast();
 
-  const filteredContacts = contacts.filter(contact => 
-    contact.name.toLowerCase().includes(search.toLowerCase()) ||
-    contact.phone.includes(search) ||
-    (contact.email && contact.email.toLowerCase().includes(search.toLowerCase()))
+  const normalizedSearch = search.trim().toLowerCase();
+  const filteredContacts = contacts.filter(contact =>
+    contact.name.toLowerCase().includes(normalizedSearch) ||
+    contact.phone.toLowerCase().includes(normalizedSearch) ||
+    (contact.email && contact.email.toLowerCase().includes(normalizedSearch)) ||
+    (contact.address && contact.address.toLowerCase().includes(normalizedSearch))
   );
 
   const handleCreate = (e: React.FormEvent<HTMLFormElement>) => {
@@ -431,17 +433,18 @@ export default function Contacts() {
   };
 
   return (
-    <div className="flex-1 flex flex-col h-full bg-background overflow-hidden">
-      <div className="p-6 border-b flex-shrink-0">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-6">
+    <div className="flex min-h-[100dvh] flex-1 flex-col bg-background">
+      <div className="shrink-0 border-b border-border bg-background/90 px-4 py-5 sm:px-6 sm:py-6">
+        <div className="mb-5 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <h1 className="text-2xl font-bold tracking-tight text-secondary">Contacts CRM</h1>
-            <p className="text-muted-foreground text-sm">Manage your leads and existing customers.</p>
+            <p className="font-mono text-[10px] font-semibold uppercase tracking-[.2em] text-primary">Customer book</p>
+            <h1 className="mt-1 text-2xl font-bold tracking-tight text-foreground sm:text-3xl">Contacts</h1>
+            <p className="mt-1 text-sm text-muted-foreground">Find the right customer record, then pick up where the last job left off.</p>
           </div>
           
           <Dialog open={isCreateOpen} onOpenChange={setIsCreateOpen}>
             <DialogTrigger asChild>
-              <Button className="gap-2"><Plus size={16} /> Add Contact</Button>
+              <Button className="min-h-11 w-full gap-2 sm:w-auto"><Plus size={16} /> Add contact</Button>
             </DialogTrigger>
             <DialogContent className="max-w-md">
               <DialogHeader>
@@ -492,34 +495,88 @@ export default function Contacts() {
 
         </div>
 
-        <div className="flex flex-col sm:flex-row gap-4">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
           <div className="relative flex-1">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
             <Input 
-              placeholder="Search contacts..." 
-              className="pl-9 bg-white"
+              placeholder="Search name, phone, email or address" 
+              aria-label="Search contacts"
+              className="min-h-11 border-border bg-card pl-9"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />
           </div>
-          <div className="flex gap-2">
+          <div className="grid grid-cols-3 gap-2 sm:flex">
             {(['all', 'lead', 'customer'] as const).map((t) => (
               <Button 
                 key={t}
                 variant={typeFilter === t ? "default" : "outline"}
-                className={`capitalize ${typeFilter === t ? "" : "bg-white"}`}
+                className={`min-h-11 capitalize ${typeFilter === t ? "" : "bg-card"}`}
                 onClick={() => setTypeFilter(t)}
                 size="sm"
               >
-                {t}s
+                {t === "all" ? "Everyone" : `${t}s`}
               </Button>
             ))}
           </div>
         </div>
+        <div className="mt-4 flex items-center justify-between text-xs text-muted-foreground">
+          <span className="inline-flex items-center gap-2"><Users size={14} className="text-primary" />{isLoading ? "Loading records" : `${filteredContacts.length} ${filteredContacts.length === 1 ? "record" : "records"}`}</span>
+          <span className="hidden sm:inline">Select a record to view details, sites and email history</span>
+        </div>
       </div>
 
-      <div className="flex-1 overflow-auto p-6 bg-muted/20">
-        <div className="border rounded-lg bg-card shadow-sm">
+      <div className="min-h-0 flex-1 overflow-auto bg-muted/15 px-4 py-4 pb-24 sm:px-6 sm:py-6">
+        <div className="mx-auto max-w-7xl">
+          {isError ? (
+            <div className="flex flex-col items-start gap-4 border border-destructive/25 bg-destructive/5 p-5 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <p className="font-semibold">Contacts could not be loaded</p>
+                <p className="mt-1 text-sm text-muted-foreground">Your customer records are unchanged. Try loading them again.</p>
+              </div>
+              <Button variant="outline" className="min-h-11 gap-2" onClick={() => void refetch()}><RefreshCw size={15} />Retry</Button>
+            </div>
+          ) : (
+          <>
+          <div className="space-y-3 md:hidden">
+            {isLoading ? Array.from({ length: 4 }, (_, index) => (
+              <div key={index} className="animate-pulse border border-border bg-card p-4">
+                <div className="h-4 w-2/5 rounded bg-muted" />
+                <div className="mt-3 h-3 w-3/5 rounded bg-muted/70" />
+                <div className="mt-2 h-3 w-4/5 rounded bg-muted/60" />
+              </div>
+            )) : filteredContacts.length === 0 ? (
+              <div className="border border-dashed border-border bg-card/60 px-5 py-12 text-center">
+                <Users className="mx-auto text-primary/70" size={24} />
+                <p className="mt-3 font-semibold">{normalizedSearch ? "No matching contacts" : "No contacts in this view"}</p>
+                <p className="mt-1 text-sm text-muted-foreground">{normalizedSearch ? "Try a different name, phone number, email or address." : "Add a customer or lead to start building your records."}</p>
+                {!normalizedSearch && <Button className="mt-4 min-h-11 gap-2" onClick={() => setIsCreateOpen(true)}><Plus size={15} />Add contact</Button>}
+              </div>
+            ) : filteredContacts.map((contact) => (
+              <button key={contact.id} type="button" onClick={() => setEditingId(contact.id)} className="w-full border border-border bg-card p-4 text-left transition-colors hover:border-primary/40 hover:bg-card/90" data-testid={`card-contact-${contact.id}`}>
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex min-w-0 items-center gap-3">
+                    <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-primary/20 bg-primary/10 font-semibold text-primary">{contact.name.charAt(0).toUpperCase()}</div>
+                    <div className="min-w-0">
+                      <p className="truncate font-semibold text-foreground">{contact.name}</p>
+                      <p className="mt-0.5 text-xs text-muted-foreground">Added {format(new Date(contact.createdAt), "MMM yyyy")}</p>
+                    </div>
+                  </div>
+                  <Badge variant="outline" className={contact.type === "customer" ? "shrink-0 border-primary/20 bg-primary/10 text-primary" : "shrink-0"}>{contact.type}</Badge>
+                </div>
+                <div className="mt-4 grid gap-2 border-t border-border/70 pt-3 text-xs text-muted-foreground">
+                  <span className="flex min-w-0 items-center gap-2"><Phone size={14} className="shrink-0 text-primary" /><span className="truncate font-mono">{contact.phone}</span></span>
+                  {contact.email && <span className="flex min-w-0 items-center gap-2"><Mail size={14} className="shrink-0 text-primary" /><span className="truncate">{contact.email}</span></span>}
+                  {contact.address && <span className="flex min-w-0 items-center gap-2"><MapPin size={14} className="shrink-0 text-primary" /><span className="truncate">{contact.address}</span></span>}
+                </div>
+                <div className="mt-4 flex items-center justify-between border-t border-border/70 pt-3">
+                  <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground"><Briefcase size={14} className="text-primary" /><strong className="text-foreground">{contact.totalJobs || 0}</strong> jobs</span>
+                  <span className="font-mono text-sm font-semibold text-foreground">{formatCurrency(contact.totalSpent || 0)}</span>
+                </div>
+              </button>
+            ))}
+          </div>
+          <div className="hidden overflow-hidden border border-border bg-card md:block">
           <Table>
             <TableHeader>
               <TableRow className="bg-muted/50">
@@ -534,20 +591,20 @@ export default function Contacts() {
               {isLoading ? (
                 <TableRow>
                   <TableCell colSpan={5} className="h-32 text-center text-muted-foreground">
-                    Loading contacts...
+                    Loading customer records…
                   </TableCell>
                 </TableRow>
               ) : filteredContacts.length === 0 ? (
                 <TableRow>
                   <TableCell colSpan={5} className="h-32 text-center text-muted-foreground">
-                    No contacts found.
+                    {normalizedSearch ? "No matching contacts. Try a different search." : "No contacts in this view yet."}
                   </TableCell>
                 </TableRow>
               ) : (
                 filteredContacts.map((contact) => (
                   <TableRow 
                     key={contact.id} 
-                    className="cursor-pointer hover:bg-muted/50 transition-colors"
+                    className="cursor-pointer transition-colors hover:bg-muted/40"
                     onClick={() => setEditingId(contact.id)}
                   >
                     <TableCell>
@@ -556,7 +613,7 @@ export default function Contacts() {
                           {contact.name.charAt(0).toUpperCase()}
                         </div>
                         <div className="flex flex-col">
-                          <span className="font-bold text-secondary">{contact.name}</span>
+                          <span className="font-bold text-foreground">{contact.name}</span>
                           <span className="text-xs text-muted-foreground flex items-center gap-1">
                             Added {format(new Date(contact.createdAt), "MMM yyyy")}
                           </span>
@@ -564,7 +621,7 @@ export default function Contacts() {
                       </div>
                     </TableCell>
                     <TableCell>
-                      <Badge variant={contact.type === 'customer' ? 'default' : 'outline'} className={contact.type === 'customer' ? 'bg-secondary text-white' : ''}>
+                      <Badge variant="outline" className={contact.type === 'customer' ? 'border-primary/20 bg-primary/10 text-primary' : ''}>
                         {contact.type}
                       </Badge>
                     </TableCell>
@@ -581,7 +638,7 @@ export default function Contacts() {
                         <span className="font-bold">{contact.totalJobs || 0}</span> jobs
                       </div>
                     </TableCell>
-                    <TableCell className="text-right font-bold text-secondary">
+                    <TableCell className="text-right font-bold text-foreground">
                       {formatCurrency(contact.totalSpent || 0)}
                     </TableCell>
                   </TableRow>
@@ -589,7 +646,9 @@ export default function Contacts() {
               )}
             </TableBody>
           </Table>
-        </div>
+          </div>
+          </>
+          )}
       </div>
 
       {editingId && (

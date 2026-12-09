@@ -153,7 +153,7 @@ export default function JobWorkspace() {
           <span className="hidden items-center gap-2 text-[10px] font-semibold uppercase tracking-[.17em] text-muted-foreground sm:inline-flex"><HardHat size={14} className="text-primary" />CREWON / JOB RECORD</span>
         </div>
 
-        <section className="workspace-panel relative overflow-hidden rounded-2xl px-5 py-5 shadow-[0_18px_50px_rgba(0,0,0,.12)] sm:px-7 sm:py-6">
+        <section className="workspace-panel relative overflow-hidden rounded-xl px-4 py-5 shadow-[0_18px_50px_rgba(0,0,0,.12)] sm:rounded-2xl sm:px-7 sm:py-6">
           <div className="absolute right-0 top-0 h-40 w-40 translate-x-1/3 -translate-y-1/3 rounded-full border border-primary/10" />
           <div className="relative flex flex-col gap-5 xl:flex-row xl:items-end xl:justify-between">
             <div className="min-w-0">
@@ -163,17 +163,17 @@ export default function JobWorkspace() {
                 <span className="text-xs text-muted-foreground">{job.serviceType}</span>
                 <Badge variant="outline" className={`ml-1 rounded-full px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide ${statusTone}`} data-testid={`status-job-${job.id}`}>{status}</Badge>
               </div>
-              <h1 className="workspace-title max-w-4xl text-3xl font-semibold leading-tight text-foreground sm:text-4xl">{job.title}</h1>
-              <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2 text-sm text-muted-foreground">
-                <span className="inline-flex items-center gap-1.5"><UserRound size={15} className="text-primary" />{job.contactName}</span>
-                <span className="inline-flex items-center gap-1.5"><MapPin size={15} className="text-primary" />{job.address || "Site address not recorded"}</span>
+              <h1 className="workspace-title max-w-4xl break-words text-[1.75rem] font-semibold leading-tight text-foreground sm:text-4xl">{job.title}</h1>
+              <div className="mt-3 grid gap-2 text-sm text-muted-foreground sm:flex sm:flex-wrap sm:items-center sm:gap-x-5">
+                <span className="inline-flex min-w-0 items-start gap-1.5"><UserRound size={15} className="mt-0.5 shrink-0 text-primary" /><span className="break-words">{job.contactName}</span></span>
+                <span className="inline-flex min-w-0 items-start gap-1.5"><MapPin size={15} className="mt-0.5 shrink-0 text-primary" /><span className="break-words">{job.address || "Site address not recorded"}</span></span>
               </div>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <a href={`tel:${job.contactPhone}`} className="inline-flex h-9 items-center justify-center gap-2 rounded-md border border-border bg-background/55 px-3 text-sm font-medium transition-colors hover:border-primary/40 hover:bg-primary/5" data-testid="link-call-customer"><Phone size={15} />Call customer</a>
-              <Button variant="outline" onClick={() => { setNotesDraft(job.notes ?? ""); setActiveTab("notes"); setEditingNotes(true); }} className="gap-2" data-testid="button-edit-job-notes"><Pencil size={15} />Add note</Button>
-              <Button variant="outline" onClick={() => setLocation(`/quotes?jobId=${id}`)} className="min-h-11 flex-1 gap-2 sm:flex-none" data-testid="button-create-job-quote"><FileText size={16} />Create Quote</Button>
-              <Button onClick={() => setLocation(`/invoices?jobId=${id}`)} className="min-h-11 flex-1 gap-2 sm:flex-none" data-testid="button-create-job-invoice"><FilePlus size={16} />Create Invoice</Button>
+            <div className="grid w-full grid-cols-2 gap-2 xl:w-auto xl:min-w-[320px]">
+              <a href={`tel:${job.contactPhone}`} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-md border border-border bg-background/55 px-2 text-xs font-medium transition-colors hover:border-primary/40 hover:bg-primary/5 sm:text-sm" data-testid="link-call-customer"><Phone size={15} />Call customer</a>
+              <Button variant="outline" onClick={() => { setNotesDraft(job.notes ?? ""); setActiveTab("notes"); setEditingNotes(true); }} className="min-h-11 gap-2 px-2 text-xs sm:text-sm" data-testid="button-edit-job-notes"><Pencil size={15} />Add note</Button>
+              <Button variant="outline" onClick={() => setLocation(`/quotes?jobId=${id}`)} className="min-h-11 gap-2 px-2 text-xs sm:text-sm" data-testid="button-create-job-quote"><FileText size={16} />Create quote</Button>
+              <Button onClick={() => setLocation(`/invoices?jobId=${id}`)} className="min-h-11 gap-2 px-2 text-xs sm:text-sm" data-testid="button-create-job-invoice"><FilePlus size={16} />Create invoice</Button>
             </div>
           </div>
           <JobMarketingMessages key={job.id} job={job} />
@@ -181,7 +181,7 @@ export default function JobWorkspace() {
 
         <div className="workspace-nav -mx-3 my-4 flex gap-1 overflow-x-auto border-b border-border/80 px-3 sm:mx-0 sm:px-0">
           {tabs.map(({ id: tab, label, icon: Icon }) => (
-            <button key={tab} type="button" onClick={() => setActiveTab(tab)} className={`workspace-nav-item mb-[-1px] inline-flex min-h-11 shrink-0 items-center gap-2 border-b-2 px-3 text-xs font-semibold ${activeTab === tab ? "border-primary bg-primary/[.06] text-primary" : "border-transparent text-muted-foreground hover:text-foreground"}`} aria-current={activeTab === tab ? "page" : undefined} data-testid={`tab-job-${tab}`}>
+            <button key={tab} type="button" onClick={() => setActiveTab(tab)} className={`workspace-nav-item mb-[-1px] inline-flex min-h-12 shrink-0 items-center gap-2 border-b-2 px-3 text-xs font-semibold ${activeTab === tab ? "border-primary bg-primary/[.06] text-primary" : "border-transparent text-muted-foreground hover:text-foreground"}`} aria-current={activeTab === tab ? "page" : undefined} data-testid={`tab-job-${tab}`}>
               <Icon size={15} />{label}
               {tab === "quotes" && quotes.length > 0 && <span className="ml-0.5 rounded-full bg-primary/15 px-1.5 py-0.5 text-[10px] text-primary">{quotes.length}</span>}
               {tab === "invoices" && invoices.length > 0 && <span className="ml-0.5 rounded-full bg-primary/15 px-1.5 py-0.5 text-[10px] text-primary">{invoices.length}</span>}

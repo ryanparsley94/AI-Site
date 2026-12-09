@@ -43,9 +43,10 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [path]
+                required: [path, revision]
                 properties:
                   path: { type: string }
+                  revision: { type: integer }
         "401": { description: Admin session required }
         "404": { description: Quote not found }
         "409": { description: Quote must be reviewed and valid }
@@ -106,20 +107,24 @@ paths:
     post:
       operationId: sendInvoice
       tags: [quotes]
-      summary: Email a draft invoice to its uniquely resolved client contact
+      summary: Send a reviewed invoice PDF to its linked client contact
       parameters:
         - name: id
           in: path
           required: true
           schema:
             type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/InvoiceEmailSend" }
       responses:
         "200":
-          description: Provider accepted invoice and status updated
+          description: Durable send attempt and provider result
           content:
             application/json:
-              schema:
-                $ref: "#/components/schemas/Invoice"
+              schema: { $ref: "#/components/schemas/DocumentDeliveryAttempt" }
         "401":
           description: Admin session required
         "400":
@@ -128,6 +133,44 @@ paths:
           description: Already sent or send in progress
         "503":
           description: Email provider unavailable
+  /quotes/{id}/send:
+    post:
+      operationId: sendQuote
+      tags: [quotes]
+      summary: Send a reviewed quote PDF and its current secure customer response link
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/QuoteEmailSend" }
+      responses:
+        "200":
+          description: Durable send attempt and provider result
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DocumentDeliveryAttempt" }
+        "400": { description: Invalid recipient or attachment }
+        "401": { description: Admin session required }
+        "404": { description: Quote not found }
+        "409": { description: Quote changed, no longer reviewed, or a prior send is unresolved }
+  /document-delivery-attempts:
+    get:
+      operationId: listDocumentDeliveryAttempts
+      tags: [email]
+      parameters:
+        - { name: deliveryType, in: query, required: true, schema: { type: string, enum: [quote, invoice, email_reply] } }
+        - { name: recordId, in: query, required: true, schema: { type: integer, minimum: 1 } }
+      responses:
+        "200":
+          description: Saved email attempts and current provider outcomes
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/DocumentDeliveryAttempt" }
+        "401": { description: Admin session required }
   /voice/command:
     post:
       operationId: voiceCommand

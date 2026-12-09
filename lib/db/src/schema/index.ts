@@ -17,3 +17,4 @@ export * from "./phone_numbers";
 
 export * from "./contact_sites";
 export * from "./billing_subscriptions";
+export * from "./document_delivery_attempts";

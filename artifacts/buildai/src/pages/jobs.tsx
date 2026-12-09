@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import {
   useListJobs,
   useCreateJob,
@@ -16,7 +16,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { format } from "date-fns";
 import {
   Calendar, Plus, MapPin, Search, Clock, DollarSign,
-  ListFilter, Trash2, FileText, Receipt, Link2, CheckCircle, Send
+  ListFilter, Trash2, FileText, Receipt, Link2, RefreshCw, Wrench
 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { JobProgressStrip } from "@/components/jobs/job-progress-strip";
@@ -33,11 +33,11 @@ import { Separator } from "@/components/ui/separator";
 import { formatCurrency } from "@/lib/utils";
 
 const jobStatusConfig = {
-  pending_confirmation: { label: "Pending Confirmation", color: "bg-purple-100 text-purple-700" },
-  scheduled: { label: "Scheduled", color: "bg-blue-100 text-blue-700" },
-  in_progress: { label: "In Progress", color: "bg-amber-100 text-amber-700" },
-  completed: { label: "Completed", color: "bg-green-100 text-green-700" },
-  cancelled: { label: "Cancelled", color: "bg-red-100 text-red-700" },
+  pending_confirmation: { label: "Pending confirmation", color: "border-amber-300/25 bg-amber-300/10 text-amber-200" },
+  scheduled: { label: "Scheduled", color: "border-primary/20 bg-primary/10 text-primary" },
+  in_progress: { label: "In progress", color: "border-sky-300/25 bg-sky-300/10 text-sky-200" },
+  completed: { label: "Completed", color: "border-emerald-300/25 bg-emerald-300/10 text-emerald-200" },
+  cancelled: { label: "Cancelled", color: "border-rose-300/25 bg-rose-300/10 text-rose-200" },
 };
 
 const invoiceStatusConfig = {
@@ -356,7 +356,7 @@ function JobEditDialog({
 // ── Main page ────────────────────────────────────────────────────────────────
 
 export default function Jobs() {
-  const { data: jobs = [], isLoading } = useListJobs();
+  const { data: jobs = [], isLoading, isError, refetch } = useListJobs();
   const createJob = useCreateJob();
   const updateJob = useUpdateJob();
   const queryClient = useQueryClient();
@@ -372,8 +372,15 @@ export default function Jobs() {
 
   const filteredJobs = jobs.filter(j =>
     j.title.toLowerCase().includes(search.toLowerCase()) ||
-    j.contactName.toLowerCase().includes(search.toLowerCase())
+    j.contactName.toLowerCase().includes(search.toLowerCase()) ||
+    (j.address || "").toLowerCase().includes(search.toLowerCase()) ||
+    j.serviceType.toLowerCase().includes(search.toLowerCase())
   );
+  const jobCounts = useMemo(() => ({
+    scheduled: jobs.filter((job) => job.status === "scheduled" || job.status === "pending_confirmation").length,
+    active: jobs.filter((job) => job.status === "in_progress").length,
+    completed: jobs.filter((job) => job.status === "completed").length,
+  }), [jobs]);
 
   const handleCreateJob = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -411,17 +418,18 @@ export default function Jobs() {
   };
 
   return (
-    <div className="flex-1 flex flex-col h-full bg-muted/30 overflow-hidden">
-      <div className="shrink-0 border-b bg-background px-4 py-4 sm:p-6">
+    <div className="flex min-h-[100dvh] flex-1 flex-col bg-background">
+      <div className="shrink-0 border-b border-border bg-background/95 px-4 py-5 sm:px-6 sm:py-6">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div>
-            <h1 className="text-2xl font-bold tracking-tight text-secondary">Job Schedule</h1>
-            <p className="text-muted-foreground text-sm">Manage dispatch and work orders.</p>
+            <p className="font-mono text-[10px] font-semibold uppercase tracking-[.2em] text-primary">Field operations</p>
+            <h1 className="mt-1 text-2xl font-bold tracking-tight text-foreground sm:text-3xl">Job schedule</h1>
+            <p className="mt-1 text-sm text-muted-foreground">A clear run sheet for every visit, customer and engineer.</p>
           </div>
 
           <Dialog open={isCreateOpen} onOpenChange={(open) => open ? setIsCreateOpen(true) : closeCreate()}>
             <DialogTrigger asChild>
-              <Button className="min-h-11 gap-2 px-4"><Plus size={16} /> New Job</Button>
+              <Button className="min-h-11 w-full gap-2 px-4 sm:w-auto"><Plus size={16} /> New job</Button>
             </DialogTrigger>
             <DialogContent className="max-w-xl">
               <DialogHeader>
@@ -486,51 +494,81 @@ export default function Jobs() {
         </div>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-auto px-4 py-4 pb-32 sm:p-6">
+      <div className="min-h-0 flex-1 overflow-auto bg-muted/10 px-4 py-4 pb-24 sm:px-6 sm:py-6">
         <div className="max-w-6xl mx-auto space-y-6">
-          <div className="flex flex-wrap items-center gap-4">
-            <div className="relative flex-1 max-w-sm">
+          <div className="grid grid-cols-3 gap-2 sm:gap-3">
+            <div className="border border-border bg-card px-3 py-3 sm:px-4">
+              <p className="text-[10px] font-semibold uppercase tracking-[.13em] text-muted-foreground">Booked / awaiting</p>
+              <p className="mt-1 font-mono text-xl font-semibold text-foreground">{isLoading ? "—" : jobCounts.scheduled}</p>
+            </div>
+            <div className="border border-border bg-card px-3 py-3 sm:px-4">
+              <p className="text-[10px] font-semibold uppercase tracking-[.13em] text-muted-foreground">In progress</p>
+              <p className="mt-1 font-mono text-xl font-semibold text-primary">{isLoading ? "—" : jobCounts.active}</p>
+            </div>
+            <div className="border border-border bg-card px-3 py-3 sm:px-4">
+              <p className="text-[10px] font-semibold uppercase tracking-[.13em] text-muted-foreground">Completed</p>
+              <p className="mt-1 font-mono text-xl font-semibold text-foreground">{isLoading ? "—" : jobCounts.completed}</p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="relative w-full max-w-sm">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
               <Input
-                placeholder="Search jobs..."
+                placeholder="Search job, customer, service or address"
+                aria-label="Search jobs"
                 className="min-h-11 pl-9"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
               />
             </div>
+            <p className="text-xs text-muted-foreground">{isLoading ? "Loading work orders…" : `${filteredJobs.length} ${filteredJobs.length === 1 ? "job" : "jobs"} shown`}</p>
           </div>
 
-          {isLoading ? (
-            <div className="text-center py-12 text-muted-foreground">Loading schedule...</div>
+          {isError ? (
+            <div className="flex flex-col items-start gap-4 border border-destructive/25 bg-destructive/5 p-5 sm:flex-row sm:items-center sm:justify-between">
+              <div><p className="font-semibold">Schedule could not be loaded</p><p className="mt-1 text-sm text-muted-foreground">Your work orders have not been changed. Retry to reconnect.</p></div>
+              <Button variant="outline" className="min-h-11 gap-2" onClick={() => void refetch()}><RefreshCw size={15} />Retry</Button>
+            </div>
+          ) : isLoading ? (
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {Array.from({ length: 6 }, (_, index) => <div key={index} className="animate-pulse border border-border bg-card p-4"><div className="h-4 w-1/3 rounded bg-muted" /><div className="mt-4 h-5 w-3/4 rounded bg-muted/80" /><div className="mt-3 h-3 w-2/3 rounded bg-muted/60" /><div className="mt-6 h-10 rounded bg-muted/50" /></div>)}
+            </div>
+          ) : filteredJobs.length === 0 ? (
+            <div className="border border-dashed border-border bg-card/70 px-5 py-12 text-center">
+              <Wrench className="mx-auto text-primary/70" size={24} />
+              <p className="mt-3 font-semibold">{search ? "No jobs match that search" : "No jobs on the schedule yet"}</p>
+              <p className="mt-1 text-sm text-muted-foreground">{search ? "Try another customer, service or site address." : "Add the next visit and keep its customer and timing together."}</p>
+              {!search && <Button className="mt-4 min-h-11 gap-2" onClick={() => setIsCreateOpen(true)}><Plus size={15} />Schedule a job</Button>}
+            </div>
           ) : (
             <div className="grid gap-4 sm:grid-cols-2 sm:gap-5 lg:grid-cols-3 lg:gap-6">
               {filteredJobs.map(job => {
                 const status = jobStatusConfig[job.status as keyof typeof jobStatusConfig] ?? jobStatusConfig.scheduled;
                 return (
-                  <Card key={job.id} className="flex flex-col rounded-xl">
-                    <CardHeader className="border-b p-4 pb-3">
-                      <div className="flex justify-between items-start mb-2">
-                        <Badge variant="outline" className={`${status.color} border-0 rounded-md`}>
+                  <Card key={job.id} className="flex flex-col rounded-lg border-border bg-card shadow-none">
+                    <CardHeader className="border-b border-border p-4 pb-3">
+                      <div className="mb-3 flex items-center justify-between gap-2">
+                        <Badge variant="outline" className={`${status.color} rounded-md text-[10px]`}>
                           {status.label}
                         </Badge>
-                        <span className="text-xs font-bold text-secondary">
-                          {format(new Date(job.scheduledAt), "MMM d")}
+                        <span className="text-right font-mono text-xs font-semibold text-primary">
+                          {format(new Date(job.scheduledAt), "EEE d MMM")}
                         </span>
                       </div>
-                      <CardTitle className="text-lg leading-snug">
+                      <CardTitle className="text-lg leading-snug text-foreground">
                          <Link href={`/jobs/${job.id}`} className="hover:text-primary transition-colors" data-testid={`link-job-detail-${job.id}`}>
                            {job.title}
                          </Link>
                        </CardTitle>
-                      <CardDescription className="flex items-center gap-1 mt-1">
-                        <MapPin size={14}/> {job.address}
+                      <CardDescription className="mt-2 flex items-start gap-2 text-xs leading-relaxed">
+                        <MapPin size={14} className="mt-0.5 shrink-0 text-primary"/> <span>{job.address || "Site address not recorded"}</span>
                       </CardDescription>
                     </CardHeader>
                     <CardContent className="flex-1 space-y-3 px-4 pb-3 pt-4">
-                      <div className="grid grid-cols-2 gap-y-3 text-sm">
+                      <div className="grid grid-cols-2 gap-x-2 gap-y-3 text-sm">
                         <div className="flex items-center gap-2 text-muted-foreground">
                           <Clock size={16} className="text-primary"/>
-                          <span className="font-medium text-foreground">{format(new Date(job.scheduledAt), "h:mm a")}</span>
+                          <span className="font-mono font-medium text-foreground">{format(new Date(job.scheduledAt), "HH:mm")}</span>
                         </div>
                         <div className="flex items-center gap-2 text-muted-foreground">
                           <ListFilter size={16} className="text-primary"/>
@@ -538,7 +576,7 @@ export default function Jobs() {
                         </div>
                         <div className="flex items-center gap-2 text-muted-foreground">
                           <Calendar size={16} className="text-primary"/>
-                          <span className="font-medium text-foreground">{job.estimatedDuration}m</span>
+                          <span className="font-medium text-foreground">{job.estimatedDuration ? `${job.estimatedDuration} min` : "Not set"}</span>
                         </div>
                         <div className="flex items-center gap-2 text-muted-foreground">
                           <DollarSign size={16} className="text-primary"/>
@@ -548,18 +586,19 @@ export default function Jobs() {
                         </div>
                       </div>
 
-                      <div className="mt-2 rounded-lg border bg-muted/50 p-3">
-                        <p className="text-xs font-semibold text-secondary mb-1">Customer</p>
-                        <p className="text-sm font-medium">{job.contactName}</p>
-                        <p className="text-xs text-muted-foreground font-mono">{job.contactPhone}</p>
+                      <div className="mt-2 border border-border/80 bg-background/30 p-3">
+                        <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Customer</p>
+                        <p className="mt-1 text-sm font-semibold text-foreground">{job.contactName}</p>
+                        <a href={`tel:${job.contactPhone}`} onClick={(event) => event.stopPropagation()} className="mt-1 inline-flex min-h-8 items-center text-xs text-primary underline-offset-2 hover:underline">{job.contactPhone}</a>
+                        {job.assignedEngineer && <p className="mt-1 text-xs text-muted-foreground">Engineer · {job.assignedEngineer}</p>}
                       </div>
                     </CardContent>
-                    <CardFooter className="flex gap-2 border-t bg-muted/20 p-4 pt-3">
+                    <CardFooter className="flex gap-2 border-t border-border bg-muted/15 p-3 sm:p-4">
                       <Select
                         value={job.status}
                         onValueChange={(val) => updateStatus(job.id, val as JobInputStatus)}
                       >
-                        <SelectTrigger className="min-h-11 flex-1 text-sm">
+                        <SelectTrigger className="min-h-11 min-w-0 flex-1 text-xs sm:text-sm">
                           <SelectValue />
                         </SelectTrigger>
                         <SelectContent>

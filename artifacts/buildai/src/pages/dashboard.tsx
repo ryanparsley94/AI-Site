@@ -83,13 +83,13 @@ function Metric({
   return (
     <Link
       href={href}
-      className="group min-w-0 border-r border-white/8 px-4 py-4 last:border-r-0 hover:bg-white/[.025] sm:px-5"
+      className="group min-w-0 border-r border-white/8 px-3 py-3.5 last:border-r-0 hover:bg-white/[.025] sm:px-5 sm:py-4"
     >
       <div className="flex items-center justify-between gap-3">
         <p className="text-[10px] font-semibold uppercase tracking-[.18em] text-muted-foreground">{label}</p>
         <ArrowUpRight size={13} className="text-muted-foreground/50 transition-colors group-hover:text-primary" />
       </div>
-      <p className={`mt-2 font-mono text-2xl font-semibold tracking-[-.04em] ${alert ? "text-amber-300" : "text-foreground"}`}>
+        <p className={`mt-2 break-words font-mono text-xl font-semibold tracking-[-.04em] sm:text-2xl ${alert ? "text-amber-300" : "text-foreground"}`}>
         {value}
       </p>
       <p className="mt-1 truncate text-xs text-muted-foreground">{meta}</p>
@@ -298,7 +298,7 @@ export default function Dashboard() {
                 <span className="text-border">/</span>
                 <span className="text-xs text-muted-foreground">{companyQuery.isLoading ? "Loading workspace…" : company?.name || "Business workspace"}</span>
               </div>
-              <h1 className="mt-3 font-serif text-3xl font-semibold tracking-[-.055em] text-foreground sm:text-[2.3rem]">
+              <h1 className="mt-3 max-w-2xl font-serif text-[1.8rem] font-semibold tracking-[-.055em] text-foreground sm:text-[2.3rem]">
                 Run the business from here.
               </h1>
               <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-muted-foreground">
@@ -315,17 +315,17 @@ export default function Dashboard() {
               </div>
             </div>
 
-            <div className="flex flex-wrap gap-2">
-              <Link href="/jobs" className="inline-flex min-h-11 items-center gap-2 rounded-md bg-primary px-4 text-sm font-semibold text-primary-foreground hover:bg-primary/90">
+            <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
+              <Link href="/jobs" className="inline-flex min-h-11 items-center justify-center gap-2 rounded-md bg-primary px-3 text-xs font-semibold text-primary-foreground hover:bg-primary/90 sm:px-4 sm:text-sm">
                 <Plus size={16} /> New job
               </Link>
-              <Link href="/quotes" className="inline-flex min-h-11 items-center gap-2 rounded-md border border-border bg-card/60 px-4 text-sm font-medium hover:border-primary/50">
+              <Link href="/quotes" className="inline-flex min-h-11 items-center justify-center gap-2 rounded-md border border-border bg-card/60 px-3 text-xs font-medium hover:border-primary/50 sm:px-4 sm:text-sm">
                 <FileText size={15} /> Quote
               </Link>
-              <Link href="/invoices" className="inline-flex min-h-11 items-center gap-2 rounded-md border border-border bg-card/60 px-4 text-sm font-medium hover:border-primary/50">
+              <Link href="/invoices" className="inline-flex min-h-11 items-center justify-center gap-2 rounded-md border border-border bg-card/60 px-3 text-xs font-medium hover:border-primary/50 sm:px-4 sm:text-sm">
                 <ReceiptText size={15} /> Invoice
               </Link>
-              <Link href="/calls" className="inline-flex min-h-11 items-center gap-2 rounded-md border border-border bg-card/60 px-4 text-sm font-medium hover:border-primary/50">
+              <Link href="/calls" className="inline-flex min-h-11 items-center justify-center gap-2 rounded-md border border-border bg-card/60 px-3 text-xs font-medium hover:border-primary/50 sm:px-4 sm:text-sm">
                 <Phone size={15} /> Enquiries
               </Link>
             </div>
@@ -334,7 +334,7 @@ export default function Dashboard() {
       </div>
 
       <div className="mx-auto max-w-[1500px] px-4 pb-12 sm:px-6 lg:px-8">
-        <section className="-mt-px grid overflow-hidden border border-border bg-card/80 shadow-[0_18px_60px_rgba(0,0,0,.12)] sm:grid-cols-2 xl:grid-cols-4">
+        <section className="-mt-px grid grid-cols-2 overflow-hidden border border-border bg-card/80 shadow-[0_18px_60px_rgba(0,0,0,.12)] xl:grid-cols-4">
           <Metric
             label="Calls today"
             value={summaryQuery.isLoading ? "—" : String(summary?.callsToday ?? 0)}
