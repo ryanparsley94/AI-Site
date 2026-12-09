@@ -27,6 +27,7 @@ import { adminOnly } from "../lib/adminAuth";
 import publicDemoRouter from "./public-demo";
 import telephonyRouter from "./telephony";
 import notificationsRouter from "./notifications";
+import documentDeliveryRouter from "./document-delivery";
 
 const router: IRouter = Router();
 
@@ -59,6 +60,7 @@ router.use(callsRouter);
 router.use(notificationsRouter);
 router.use(quotesRouter);
 router.use(quoteSharingRouter);
+router.use(documentDeliveryRouter);
 router.use(invoicesRouter);
 router.use(certificatesRouter);
 router.use(dashboardRouter);

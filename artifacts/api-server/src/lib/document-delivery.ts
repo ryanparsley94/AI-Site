@@ -1,4 +1,4 @@
-import { and, eq, inArray, or } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { Resend } from "resend";
 import { db, documentDeliveryAttemptsTable } from "@workspace/db";
 
@@ -130,7 +130,22 @@ export async function createAndSendDeliveryAttempt(input: DeliveryEmailInput) {
 
   const [sameKey] = await db.select().from(documentDeliveryAttemptsTable)
     .where(eq(documentDeliveryAttemptsTable.idempotencyKey, input.idempotencyKey));
-  if (sameKey) return sameKey;
+  if (sameKey) {
+    const sameRequest =
+      sameKey.deliveryType === input.deliveryType &&
+      sameKey.quoteId === (input.quoteId ?? null) &&
+      sameKey.invoiceId === (input.invoiceId ?? null) &&
+      sameKey.emailThreadId === (input.emailThreadId ?? null) &&
+      sameKey.quoteRevision === (input.quoteRevision ?? null) &&
+      sameKey.recipient.toLowerCase() === input.recipient.trim().toLowerCase() &&
+      sameKey.subject === input.subject.trim() &&
+      sameKey.message === input.message &&
+      sameKey.attachmentName === (input.attachmentName ?? null);
+    if (!sameRequest) {
+      throw new DeliveryConflictError("This confirmation token was already used for a different email.", sameKey);
+    }
+    return sameKey;
+  }
 
   const clause = entityClause(input);
   const [previous] = await db.select().from(documentDeliveryAttemptsTable)

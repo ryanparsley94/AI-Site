@@ -18,6 +18,7 @@ export const VoiceCommandResultAction = {
   outstanding_invoices: 'outstanding_invoices',
   quote_draft: 'quote_draft',
 } as const;
+
 export type VoiceCommandResultQuoteDraftItem = {
   name: string;
   quantity: number;
@@ -607,6 +608,8 @@ export interface JobUpdate {
   contactName?: string;
   contactPhone?: string;
   /** @nullable */
+  contactId?: number | null;
+  /** @nullable */
   assignedEngineer?: string | null;
   serviceType?: string;
   address?: string;
@@ -1026,6 +1029,8 @@ export interface Invoice {
   quoteId?: number | null;
   /** @nullable */
   jobId?: number | null;
+  /** @nullable */
+  contactId: number | null;
   status: InvoiceStatus;
   issueDate: string;
   dueDate: string;
@@ -1044,6 +1049,7 @@ export interface Invoice {
 export interface InvoiceInput {
   quoteId?: number;
   jobId?: number;
+  contactId?: number;
   issueDate: string;
   dueDate: string;
   lineItems: InvoiceLineItem[];
@@ -1253,15 +1259,121 @@ export interface EmailInboundPayload {
   data: EmailInboundPayloadData;
 }
 
+export type EmailSettingsMissingSettingsItem = typeof EmailSettingsMissingSettingsItem[keyof typeof EmailSettingsMissingSettingsItem];
+
+
+export const EmailSettingsMissingSettingsItem = {
+  RESEND_API_KEY: 'RESEND_API_KEY',
+  RESEND_FROM_EMAIL: 'RESEND_FROM_EMAIL',
+} as const;
+
 export interface EmailSettings {
   autoSend: boolean;
   forwardingAddress: string;
   /** True when RESEND_API_KEY is present and outbound delivery is active */
   resendConfigured: boolean;
+  missingSettings: EmailSettingsMissingSettingsItem[];
+  /** True when RESEND_WEBHOOK_SECRET is present for provider delivery events */
+  webhookConfigured: boolean;
+  setupInstructions: string;
 }
 
 export interface EmailSettingsInput {
   autoSend?: boolean;
+}
+
+export interface InvoiceEmailSend {
+  /**
+     * @minLength 16
+     * @maxLength 100
+     */
+  idempotencyKey: string;
+  /** @maxLength 320 */
+  recipient: string;
+  /**
+     * @minLength 1
+     * @maxLength 200
+     */
+  subject: string;
+  /**
+     * @minLength 1
+     * @maxLength 20000
+     */
+  message: string;
+  /** @pattern ^[a-zA-Z0-9._-]{1,120}\.pdf$ */
+  attachmentName: string;
+  /**
+     * @minLength 1
+     * @maxLength 12000000
+     */
+  attachmentBase64: string;
+}
+
+export type QuoteEmailSend = InvoiceEmailSend & {
+  /** @minimum 1 */
+  revision: number;
+  /**
+     * @minLength 1
+     * @maxLength 2048
+     */
+  acceptanceUrl: string;
+};
+
+export interface EmailReplyApproval {
+  /**
+     * @minLength 16
+     * @maxLength 100
+     */
+  idempotencyKey: string;
+}
+
+export type DocumentDeliveryAttemptDeliveryType = typeof DocumentDeliveryAttemptDeliveryType[keyof typeof DocumentDeliveryAttemptDeliveryType];
+
+
+export const DocumentDeliveryAttemptDeliveryType = {
+  quote: 'quote',
+  invoice: 'invoice',
+  email_reply: 'email_reply',
+} as const;
+
+export type DocumentDeliveryAttemptStatus = typeof DocumentDeliveryAttemptStatus[keyof typeof DocumentDeliveryAttemptStatus];
+
+
+export const DocumentDeliveryAttemptStatus = {
+  queued: 'queued',
+  sending: 'sending',
+  accepted: 'accepted',
+  delivered: 'delivered',
+  failed: 'failed',
+  unknown: 'unknown',
+} as const;
+
+export interface DocumentDeliveryAttempt {
+  id: number;
+  deliveryType: DocumentDeliveryAttemptDeliveryType;
+  /** @nullable */
+  quoteId?: number | null;
+  /** @nullable */
+  invoiceId?: number | null;
+  /** @nullable */
+  emailThreadId?: number | null;
+  /** @nullable */
+  quoteRevision?: number | null;
+  recipient: string;
+  subject: string;
+  /** @nullable */
+  attachmentName: string | null;
+  /** @nullable */
+  providerMessageId: string | null;
+  status: DocumentDeliveryAttemptStatus;
+  /** @nullable */
+  error: string | null;
+  /** @nullable */
+  acceptedAt: string | null;
+  /** @nullable */
+  deliveredAt: string | null;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface InvoiceStats {
@@ -1378,6 +1490,25 @@ export type GenerateTasksResponse = Task[];
 
 export type MarketingDraftChannel = typeof MarketingDraftChannel[keyof typeof MarketingDraftChannel];
 
+
+export const MarketingDraftChannel = {
+  sms: 'sms',
+  email: 'email',
+} as const;
+
+export type MarketingDraftDeliveryStatus = typeof MarketingDraftDeliveryStatus[keyof typeof MarketingDraftDeliveryStatus];
+
+
+export const MarketingDraftDeliveryStatus = {
+  not_sent: 'not_sent',
+  sending: 'sending',
+  queued: 'queued',
+  sent: 'sent',
+  delivered: 'delivered',
+  failed: 'failed',
+  unknown: 'unknown',
+} as const;
+
 export type MarketingDraftType = typeof MarketingDraftType[keyof typeof MarketingDraftType];
 
 
@@ -1429,6 +1560,12 @@ export type GenerateMarketingDraftsResponse = MarketingDraft[];
 
 export type UpdateMarketingDraftBodyChannel = typeof UpdateMarketingDraftBodyChannel[keyof typeof UpdateMarketingDraftBodyChannel];
 
+
+export const UpdateMarketingDraftBodyChannel = {
+  sms: 'sms',
+  email: 'email',
+} as const;
+
 export interface UpdateMarketingDraftBody {
   /** @minLength 1 */
   editedMessage?: string;
@@ -1445,6 +1582,7 @@ export type DismissMarketingDraftResponse = MarketingDraft;
 
 export type CreateQuoteAcceptanceLink200 = {
   path: string;
+  revision: number;
 };
 
 export type RespondToPublicQuoteBodyAction = typeof RespondToPublicQuoteBodyAction[keyof typeof RespondToPublicQuoteBodyAction];
@@ -1462,6 +1600,23 @@ export type RespondToPublicQuoteBody = {
   /** @maxLength 5000 */
   message?: string;
 };
+
+export type ListDocumentDeliveryAttemptsParams = {
+deliveryType: ListDocumentDeliveryAttemptsDeliveryType;
+/**
+ * @minimum 1
+ */
+recordId: number;
+};
+
+export type ListDocumentDeliveryAttemptsDeliveryType = typeof ListDocumentDeliveryAttemptsDeliveryType[keyof typeof ListDocumentDeliveryAttemptsDeliveryType];
+
+
+export const ListDocumentDeliveryAttemptsDeliveryType = {
+  quote: 'quote',
+  invoice: 'invoice',
+  email_reply: 'email_reply',
+} as const;
 
 export type VoiceCommandBodyVoice = typeof VoiceCommandBodyVoice[keyof typeof VoiceCommandBodyVoice];
 
@@ -1647,30 +1802,5 @@ export const ListMarketingDraftsStatus = {
   approved: 'approved',
   dismissed: 'dismissed',
   all: 'all',
-} as const;
-
-
-export const UpdateMarketingDraftBodyChannel = {
-  sms: 'sms',
-  email: 'email',
-} as const;
-
-
-export const MarketingDraftDeliveryStatus = {
-  not_sent: 'not_sent',
-  sending: 'sending',
-  queued: 'queued',
-  sent: 'sent',
-  delivered: 'delivered',
-  failed: 'failed',
-  unknown: 'unknown',
-} as const;
-
-export type MarketingDraftDeliveryStatus = typeof MarketingDraftDeliveryStatus[keyof typeof MarketingDraftDeliveryStatus];
-
-
-export const MarketingDraftChannel = {
-  sms: 'sms',
-  email: 'email',
 } as const;
 

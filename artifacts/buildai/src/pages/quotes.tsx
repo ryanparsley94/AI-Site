@@ -39,6 +39,7 @@ export default function Quotes() {
   const [dialog, setDialog] = useState(false);
   const [busy, setBusy] = useState(false);
   const launched = useRef(false);
+  const openedQueryQuoteId = useRef<number | null>(null);
   const { quoteDraft, setQuoteDraft } = useVoice();
 
   const open = (i: EditorInit) => { setInit(i); setKey(k => k + 1); };
@@ -132,6 +133,18 @@ export default function Quotes() {
     if (!window.confirm("This is an older quote without line-level pricing. Editing rebuilds it approximately and may not match the stored total. Nothing changes until you save. Continue?")) return;
     open({ quote: q, workflow: legacyQuoteWorkflow({ ...q, materials: q.materials as never }, { paymentTerms: company?.paymentTerms ?? "" }), title: q.title, contactId: q.contactId, callId: q.callId, jobId: q.jobId, legacyOldTotal: storedTotal(q) });
   };
+  useEffect(() => {
+    const search = location.includes("?") ? location.slice(location.indexOf("?") + 1) : window.location.search;
+    const requestedId = Number(new URLSearchParams(search).get("quoteId"));
+    if (!Number.isSafeInteger(requestedId) || requestedId <= 0 || openedQueryQuoteId.current === requestedId) return;
+    const quote = quotesQ.data?.find((item) => item.id === requestedId);
+    if (!quote) return;
+    launched.current = true;
+    openedQueryQuoteId.current = requestedId;
+    openQuote(quote);
+    // Open an explicitly requested record once; leaving its editor must not reopen it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [location, quotesQ.data]);
   const duplicate = (q: Quote) => dup.mutate({ id: q.id }, {
     onSuccess: n => { qc.invalidateQueries({ queryKey: getListQuotesQueryKey() }); toast({ title: "Duplicated as a new draft" }); openQuote(n); },
     onError: () => toast({ title: "Could not duplicate", variant: "destructive" }),

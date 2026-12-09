@@ -38,6 +38,8 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "
 import { formatCurrency } from "@/lib/utils";
 import { downloadInvoicePDF } from "@/lib/invoice-pdf";
 import { getJobInvoicePrefill } from "@/lib/job-invoice-prefill";
+import { SendInvoiceDialog } from "@/components/invoices/send-invoice";
+import { DeliveryStatus } from "@/components/email/delivery-status";
 
 // ── New Invoice dialog ────────────────────────────────────────────────────────
 
@@ -51,6 +53,7 @@ function NewInvoiceDialog({
   jobsLoading,
   contactsLoading,
   initialJobId,
+  initialContactId,
 }: {
   open: boolean;
   onOpenChange: (v: boolean) => void;
@@ -59,6 +62,7 @@ function NewInvoiceDialog({
   jobsLoading: boolean;
   contactsLoading: boolean;
   initialJobId: number | null;
+  initialContactId: number | null;
 }) {
   const { toast } = useToast();
   const queryClient = useQueryClient();
@@ -69,6 +73,7 @@ function NewInvoiceDialog({
 
   const [clientName, setClientName] = useState("");
   const [selectedJobId, setSelectedJobId] = useState<number | null>(initialJobId);
+  const [selectedContactId, setSelectedContactId] = useState<number | null>(initialContactId);
   const [issueDate, setIssueDate] = useState(today);
   const [dueDate, setDueDate] = useState(due30);
   const [vatPercent, setVatPercent] = useState(20);
@@ -81,31 +86,58 @@ function NewInvoiceDialog({
   const linkedContact = selectedJob?.contactId
     ? contacts.find((contact) => contact.id === selectedJob.contactId)
     : undefined;
+  const selectedContact = selectedJob ? linkedContact : contacts.find((contact) => contact.id === selectedContactId);
 
   useEffect(() => {
     if (!open) {
       prefilledContext.current = null;
       return;
     }
-    const contextKey = selectedJobId === null ? "standalone" : `job:${selectedJobId}`;
+    setSelectedJobId(initialJobId);
+    setSelectedContactId(initialJobId ? null : initialContactId);
+    prefilledContext.current = null;
+  }, [open, initialJobId, initialContactId]);
+
+  useEffect(() => {
+    if (!open) {
+      prefilledContext.current = null;
+      return;
+    }
+    const contextKey = selectedJobId !== null
+      ? `job:${selectedJobId}`
+      : selectedContactId !== null ? `contact:${selectedContactId}` : "standalone";
     if (prefilledContext.current === contextKey) return;
     if (selectedJobId !== null) {
       if (jobsLoading || contactsLoading || !selectedJob) return;
       const prefill = getJobInvoicePrefill(selectedJob, linkedContact);
       setClientName(prefill.clientName);
+      setSelectedContactId(selectedJob.contactId ?? null);
       setNotes(prefill.notes);
       setLines([{ description: prefill.description, quantity: 1, unitPrice: 0 }]);
+    } else if (selectedContactId !== null) {
+      if (contactsLoading) return;
+      const contact = contacts.find((item) => item.id === selectedContactId);
+      if (!contact) return;
+      setClientName(contact.name);
+      setNotes("");
+      setLines([{ description: "", quantity: 1, unitPrice: 0 }]);
     } else {
       setClientName("");
       setNotes("");
       setLines([{ description: "", quantity: 1, unitPrice: 0 }]);
     }
     prefilledContext.current = contextKey;
-  }, [open, selectedJobId, selectedJob, linkedContact, jobsLoading, contactsLoading]);
+  }, [open, selectedJobId, selectedContactId, selectedJob, linkedContact, jobs, contacts, jobsLoading, contactsLoading]);
 
   const selectJob = (value: string) => {
     prefilledContext.current = null;
     setSelectedJobId(value ? Number(value) : null);
+    if (value) setSelectedContactId(null);
+  };
+
+  const selectContact = (value: string) => {
+    prefilledContext.current = null;
+    setSelectedContactId(value ? Number(value) : null);
   };
 
   const updateLine = (idx: number, field: keyof LineItem, value: string | number) => {
@@ -128,6 +160,7 @@ function NewInvoiceDialog({
       data: {
         clientName,
         ...(selectedJobId !== null ? { jobId: selectedJobId } : {}),
+        ...(selectedContact?.id ? { contactId: selectedContact.id } : {}),
         issueDate,
         dueDate,
         vatPercent,
@@ -151,6 +184,7 @@ function NewInvoiceDialog({
         // reset form
         setClientName(""); setNotes(""); setVatPercent(20);
         setSelectedJobId(null);
+        setSelectedContactId(null);
         setIssueDate(today); setDueDate(due30);
         setLines([{ description: "", quantity: 1, unitPrice: 0 }]);
       },
@@ -192,11 +226,20 @@ function NewInvoiceDialog({
               </p>
             </>}
           </div>
+          {!selectedJob && <div className="space-y-2">
+            <Label htmlFor="invoice-contact">Customer record (optional)</Label>
+            <select id="invoice-contact" className="h-11 w-full rounded-md border border-input bg-background px-3 text-sm"
+              value={selectedContactId ?? ""} onChange={(event) => selectContact(event.target.value)} data-testid="select-invoice-contact">
+              <option value="">No linked customer</option>
+              {contacts.map((contact) => <option key={contact.id} value={contact.id}>{contact.name}{contact.email ? ` · ${contact.email}` : ""}</option>)}
+            </select>
+            {selectedContact && <p className="text-xs text-muted-foreground">Linked customer email: {selectedContact.email || "Not recorded"} · billing address: {selectedContact.address || "Not recorded"}</p>}
+          </div>}
           {/* Client + dates */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div className="sm:col-span-1 space-y-1">
               <Label htmlFor="invoice-client-name">Client Name *</Label>
-              <Input id="invoice-client-name" data-testid="input-invoice-client-name" placeholder="e.g. John Smith" value={clientName} onChange={e => setClientName(e.target.value)} required />
+              <Input id="invoice-client-name" data-testid="input-invoice-client-name" placeholder="e.g. John Smith" value={clientName} onChange={e => setClientName(e.target.value)} readOnly={Boolean(selectedContact)} required />
             </div>
             <div className="space-y-1">
               <Label>Issue Date</Label>
@@ -461,22 +504,31 @@ function InvoiceDetail({
 
       {/* Status actions */}
       {invoice.status === "draft" && (
-        <div className="flex gap-2">
-          <Button size="sm" variant="outline" className="gap-2" onClick={() => updateStatus("sent")}>
-            <Send className="h-3.5 w-3.5" /> Mark Sent
-          </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <SendInvoiceDialog invoice={invoice} />
+          <div className="rounded-md border border-border/70 px-3 py-2">
+            <Button size="sm" variant="outline" className="min-h-10 gap-2" onClick={() => updateStatus("sent")}>
+              <Send className="h-3.5 w-3.5" /> Record manual sent status
+            </Button>
+            <p className="mt-1 text-xs text-muted-foreground">This changes the status only; it does not email the customer.</p>
+          </div>
         </div>
       )}
       {invoice.status === "sent" && (
         <div className="flex gap-2">
           <Button size="sm" className="gap-2 bg-green-600 hover:bg-green-700" onClick={() => updateStatus("paid")}>
-            <CheckCircle className="h-3.5 w-3.5" /> Mark Paid
+            <CheckCircle className="h-3.5 w-3.5" /> Record payment received
           </Button>
           <Button size="sm" variant="outline" className="gap-2" onClick={() => updateStatus("draft")}>
             <RefreshCw className="h-3.5 w-3.5" /> Back to Draft
           </Button>
         </div>
       )}
+      <DeliveryStatus deliveryType="invoice" recordId={invoice.id} />
+      <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 text-sm" role="status" data-testid="customer-payment-not-configured">
+        <p className="font-semibold">Customer payment link is not configured</p>
+        <p className="mt-1 text-muted-foreground">CREWON can send the invoice PDF, but it does not collect invoice or deposit payments. A quote deposit is included in the invoice totals only. This is separate from CREWON subscription billing.</p>
+      </div>
 
       {/* Accounting export */}
       <InvoiceExportSection
@@ -631,8 +683,29 @@ export default function Invoices() {
     const value = Number(new URLSearchParams(window.location.search).get("jobId"));
     return Number.isSafeInteger(value) && value > 0 ? value : null;
   })();
-  const [selectedId, setSelectedId] = useState<number | null>(null);
-  const [isNewOpen, setIsNewOpen] = useState(() => requestedJobId !== null);
+  const requestedContactId = (() => {
+    const value = Number(new URLSearchParams(window.location.search).get("contactId"));
+    return Number.isSafeInteger(value) && value > 0 ? value : null;
+  })();
+  const requestedInvoiceId = (() => {
+    const value = Number(new URLSearchParams(window.location.search).get("invoiceId"));
+    return Number.isSafeInteger(value) && value > 0 ? value : null;
+  })();
+  const [prefillJobId, setPrefillJobId] = useState<number | null>(requestedJobId);
+  const [prefillContactId, setPrefillContactId] = useState<number | null>(requestedContactId);
+  const [selectedId, setSelectedId] = useState<number | null>(requestedInvoiceId);
+  const [isNewOpen, setIsNewOpen] = useState(() => requestedJobId !== null || requestedContactId !== null);
+  const setInvoiceDialogOpen = (open: boolean) => {
+    setIsNewOpen(open);
+    if (!open && (prefillJobId !== null || prefillContactId !== null)) {
+      const url = new URL(window.location.href);
+      url.searchParams.delete("jobId");
+      url.searchParams.delete("contactId");
+      window.history.replaceState({}, "", url.pathname);
+      setPrefillJobId(null);
+      setPrefillContactId(null);
+    }
+  };
 
   const sorted = [...invoices].sort((a, b) =>
     new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
@@ -642,12 +715,13 @@ export default function Invoices() {
     <>
     <NewInvoiceDialog
       open={isNewOpen}
-      onOpenChange={setIsNewOpen}
+      onOpenChange={setInvoiceDialogOpen}
       jobs={jobs}
       contacts={contacts}
       jobsLoading={jobsLoading}
       contactsLoading={contactsLoading}
-      initialJobId={requestedJobId}
+      initialJobId={prefillJobId}
+      initialContactId={prefillContactId}
     />
     <div className="flex-1 flex h-full bg-muted/30 overflow-hidden">
       {/* List panel */}

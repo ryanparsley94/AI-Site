@@ -20,8 +20,8 @@ async function loadLogo(url?: string | null): Promise<{ data: string; w: number;
 }
 
 export async function downloadQuotePdf(o: {
-  id?: number; title: string; createdAt?: string; workflow: QuoteWorkflow; calc: Calc; company?: Company | null; draft: boolean; responseUrl?: string;
-}) {
+  id?: number; title: string; createdAt?: string; workflow: QuoteWorkflow; calc: Calc; company?: Company | null; draft: boolean; responseUrl?: string; download?: boolean;
+}): Promise<Uint8Array> {
   const { default: jsPDF } = await import("jspdf");
   const { default: autoTable } = await import("jspdf-autotable");
   const { workflow: w, calc, company } = o;
@@ -129,5 +129,7 @@ export async function downloadQuotePdf(o: {
     doc.text([name, ...contact].join("  |  "), mX, 290);
     doc.text(`Page ${p} of ${pages}`, rX, 290, { align: "right" });
   }
-  doc.save(`quote-${ref}${o.draft ? "-DRAFT" : ""}.pdf`);
+  const bytes = new Uint8Array(doc.output("arraybuffer"));
+  if (o.download !== false) doc.save(`quote-${ref}${o.draft ? "-DRAFT" : ""}.pdf`);
+  return bytes;
 }

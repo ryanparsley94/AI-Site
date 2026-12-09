@@ -89,7 +89,7 @@ export async function acceptedQuoteToInvoice(id: number) {
     const issue = new Date();
     const due = new Date(issue.getTime() + 30 * 86400000);
     const [invoice] = await tx.insert(invoicesTable).values({
-      invoiceNumber: `PENDING-${id}`, quoteId: id, jobId: quote.jobId,
+      invoiceNumber: `PENDING-${id}`, quoteId: id, jobId: quote.jobId, contactId: quote.contactId,
       clientName: workflow.customerName, issueDate: issue.toISOString().slice(0, 10), dueDate: due.toISOString().slice(0, 10),
       lineItems: totals.lines.map(item => ({
         name: item.description, quantity: Math.round(item.quantity * 10000) / 10000,

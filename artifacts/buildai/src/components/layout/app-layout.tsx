@@ -1,20 +1,22 @@
 import { useState } from "react";
-import { Menu } from "lucide-react";
-import { BriefcaseBusiness, CalendarDays, LayoutDashboard, MoreHorizontal, TrendingUp } from "lucide-react";
+import { Menu, Plus, Search } from "lucide-react";
+import { BriefcaseBusiness, CalendarDays, LayoutDashboard, MoreHorizontal, Users } from "lucide-react";
 import { Link, useLocation } from "wouter";
 import { BrandLogo } from "@/components/brand-logo";
 import Sidebar from "@/components/layout/sidebar";
 import { AuthGate } from "@/components/auth-gate";
 import VoiceAssistant from "@/components/layout/voice-assistant";
+import { QuickActions } from "@/components/layout/quick-actions";
 
 function AuthenticatedLayout({ children }: { children: React.ReactNode }) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [quickActionsOpen, setQuickActionsOpen] = useState(false);
   const [location] = useLocation();
   const mobileLinks = [
     { href: "/dashboard", label: "Home", icon: LayoutDashboard },
     { href: "/jobs", label: "Jobs", icon: BriefcaseBusiness },
     { href: "/schedule", label: "Scheduler", icon: CalendarDays },
-    { href: "/sales", label: "Sales", icon: TrendingUp },
+    { href: "/contacts", label: "Customers", icon: Users },
   ];
 
   return (
@@ -34,7 +36,30 @@ function AuthenticatedLayout({ children }: { children: React.ReactNode }) {
             <Menu size={22} className="text-sidebar-foreground" />
           </button>
           <BrandLogo className="h-10 w-auto" />
+          <button
+            type="button"
+            onClick={() => setQuickActionsOpen(true)}
+            aria-label="Open quick actions"
+            data-testid="button-mobile-quick-actions"
+            className="ml-auto inline-flex min-h-11 items-center gap-2 rounded-lg bg-sidebar-primary px-3 text-xs font-semibold text-sidebar-primary-foreground"
+          >
+            <Plus className="h-4 w-4" aria-hidden="true" /> Create
+          </button>
         </header>
+
+        <div className="hidden min-h-12 items-center justify-end gap-3 border-b border-border bg-card px-5 md:flex">
+          <button
+            type="button"
+            onClick={() => setQuickActionsOpen(true)}
+            data-testid="button-desktop-quick-actions"
+            aria-label="Open quick actions"
+            className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-border px-3 text-sm font-medium text-foreground hover:bg-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
+          >
+            <Search className="h-4 w-4 text-primary" aria-hidden="true" />
+            Jump to or create…
+            <kbd className="ml-2 rounded border border-border px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">⌘/Ctrl K</kbd>
+          </button>
+        </div>
 
         <main className="flex-1 overflow-auto pb-36 md:pb-0">
           {children}
@@ -57,6 +82,7 @@ function AuthenticatedLayout({ children }: { children: React.ReactNode }) {
           </div>
         </nav>
       </div>
+      <QuickActions open={quickActionsOpen} onOpenChange={setQuickActionsOpen} />
       <VoiceAssistant />
     </div>
   );

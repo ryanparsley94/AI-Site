@@ -7,6 +7,10 @@ import {
   useGetContact,
   useUpdateContact,
   useDeleteContact,
+  useListJobs,
+  useListQuotes,
+  useListInvoices,
+  useListCalls,
   ContactInputType,
   ContactUpdateType
 } from "@workspace/api-client-react";
@@ -35,7 +39,7 @@ import {
 
 const emailStatusConfig = {
   pending: { label: "Pending", icon: Clock, className: "text-amber-600 bg-amber-50 border-amber-200" },
-  sent:    { label: "Sent",    icon: CheckCircle, className: "text-green-600 bg-green-50 border-green-200" },
+  sent:    { label: "Provider accepted", icon: CheckCircle, className: "text-green-600 bg-green-50 border-green-200" },
   dismissed: { label: "Dismissed", icon: XCircle, className: "text-slate-500 bg-slate-50 border-slate-200" },
 };
 
@@ -225,6 +229,10 @@ function ContactDetailDialog({
   
   const updateContact = useUpdateContact();
   const deleteContact = useDeleteContact();
+  const { data: allJobs = [] } = useListJobs();
+  const { data: allQuotes = [] } = useListQuotes();
+  const { data: allInvoices = [] } = useListInvoices();
+  const { data: allCalls = [] } = useListCalls();
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const [, navigate] = useLocation();
@@ -269,6 +277,23 @@ function ContactDetailDialog({
   };
 
   const emailThreads = contact?.emailThreads ?? [];
+  const jobIds = new Set(allJobs.filter((job) => job.contactId === id).map((job) => job.id));
+  const linkedJobs = allJobs.filter((job) => job.contactId === id);
+  const quoteIds = new Set(allQuotes.filter((quote) => quote.contactId === id || (typeof quote.jobId === "number" && jobIds.has(quote.jobId))).map((quote) => quote.id));
+  const linkedQuotes = allQuotes.filter((quote) => quoteIds.has(quote.id));
+  const linkedInvoices = allInvoices.filter((invoice) =>
+    invoice.contactId === id ||
+    (typeof invoice.jobId === "number" && jobIds.has(invoice.jobId)) ||
+    (typeof invoice.quoteId === "number" && quoteIds.has(invoice.quoteId)),
+  );
+  const linkedCalls = allCalls.filter((call) => call.contactId === id || (typeof call.jobId === "number" && jobIds.has(call.jobId)));
+  const activity = [
+    ...linkedJobs.map((job) => ({ key: `job-${job.id}`, date: job.createdAt, title: `Job created · ${job.title}`, detail: `${job.status.replaceAll("_", " ")} · ${job.address || "Site address not recorded"}`, href: `/jobs/${job.id}` })),
+    ...linkedQuotes.map((quote) => ({ key: `quote-${quote.id}`, date: quote.createdAt, title: `Quote · ${quote.title}`, detail: `${(quote.status ?? "draft").replaceAll("_", " ")} · ${formatCurrency(quote.totalIncVat ?? quote.grandTotal)}`, href: `/quotes?quoteId=${quote.id}` })),
+    ...linkedInvoices.map((invoice) => ({ key: `invoice-${invoice.id}`, date: invoice.createdAt, title: `Invoice · ${invoice.invoiceNumber}`, detail: `${invoice.status} · ${formatCurrency(invoice.total)}`, href: `/invoices?invoiceId=${invoice.id}` })),
+    ...linkedCalls.map((call) => ({ key: `call-${call.id}`, date: call.createdAt, title: `Call · ${call.callerName || call.callerPhone}`, detail: call.outcome || call.status, href: `/calls/${call.id}` })),
+    ...emailThreads.map((thread) => ({ key: `email-${thread.id}`, date: thread.createdAt, title: `Email · ${thread.subject}`, detail: emailStatusConfig[thread.status as keyof typeof emailStatusConfig]?.label ?? thread.status, href: `/email-inbox?thread=${thread.id}` })),
+  ].sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()).slice(0, 30);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -280,9 +305,16 @@ function ContactDetailDialog({
           <div className="p-4 text-center">Loading...</div>
         ) : (
           <Tabs defaultValue="details" className="mt-2">
-            <TabsList className="mb-4">
+            <div className="mb-4 flex flex-wrap gap-2">
+              <Button size="sm" className="min-h-11" onClick={() => { onOpenChange(false); navigate(`/jobs?create=1&contactId=${id}`); }}>New Job</Button>
+              <Button size="sm" variant="outline" className="min-h-11" onClick={() => { onOpenChange(false); navigate(`/quotes?contactId=${id}`); }}>New Quote</Button>
+              <Button size="sm" variant="outline" className="min-h-11" onClick={() => { onOpenChange(false); navigate(`/invoices?contactId=${id}`); }}>New Invoice</Button>
+            </div>
+            <TabsList className="mb-4 flex h-auto w-full justify-start gap-1 overflow-x-auto">
               <TabsTrigger value="details">Details</TabsTrigger>
               <TabsTrigger value="sites">Sites</TabsTrigger>
+              <TabsTrigger value="work">Jobs & documents</TabsTrigger>
+              <TabsTrigger value="activity">Activity</TabsTrigger>
               <TabsTrigger value="emails">
                 Emails
                 {emailThreads.length > 0 && (
@@ -345,6 +377,27 @@ function ContactDetailDialog({
             {/* ── Sites tab ── */}
             <TabsContent value="sites">
               <ContactSitesTab contactId={id} active={open} />
+            </TabsContent>
+
+            <TabsContent value="work">
+              <div className="max-h-[55vh] space-y-5 overflow-y-auto pr-1">
+                <section>
+                  <h3 className="mb-2 text-sm font-semibold">Jobs</h3>
+                  {linkedJobs.length ? <div className="space-y-2">{linkedJobs.map((job) => <button key={job.id} onClick={() => { onOpenChange(false); navigate(`/jobs/${job.id}`); }} className="flex min-h-14 w-full items-center justify-between gap-3 rounded-lg border p-3 text-left hover:border-primary/40"><span><strong className="block text-sm">{job.title}</strong><span className="text-xs text-muted-foreground">{job.status.replaceAll("_", " ")} · {job.address || "No site address"}</span></span><ExternalLink size={15} className="shrink-0 text-primary" /></button>)}</div> : <p className="text-sm text-muted-foreground">No jobs are linked to this customer.</p>}
+                </section>
+                <section>
+                  <h3 className="mb-2 text-sm font-semibold">Quotes and invoices</h3>
+                  <div className="space-y-2">
+                    {linkedQuotes.map((quote) => <button key={`quote-${quote.id}`} onClick={() => { onOpenChange(false); navigate(`/quotes?quoteId=${quote.id}`); }} className="flex min-h-14 w-full items-center justify-between gap-3 rounded-lg border p-3 text-left hover:border-primary/40"><span><strong className="block text-sm">{quote.title}</strong><span className="text-xs text-muted-foreground">Quote Q-{quote.id} · {(quote.status ?? "draft").replaceAll("_", " ")} · {formatCurrency(quote.totalIncVat ?? quote.grandTotal)}</span></span><ExternalLink size={15} className="shrink-0 text-primary" /></button>)}
+                    {linkedInvoices.map((invoice) => <button key={`invoice-${invoice.id}`} onClick={() => { onOpenChange(false); navigate(`/invoices?invoiceId=${invoice.id}`); }} className="flex min-h-14 w-full items-center justify-between gap-3 rounded-lg border p-3 text-left hover:border-primary/40"><span><strong className="block text-sm">{invoice.invoiceNumber}</strong><span className="text-xs text-muted-foreground">Invoice · {invoice.status} · {formatCurrency(invoice.total)}</span></span><ExternalLink size={15} className="shrink-0 text-primary" /></button>)}
+                    {!linkedQuotes.length && !linkedInvoices.length && <p className="text-sm text-muted-foreground">No quotes or invoices are linked to this customer.</p>}
+                  </div>
+                </section>
+              </div>
+            </TabsContent>
+
+            <TabsContent value="activity">
+              {activity.length ? <div className="max-h-[55vh] space-y-2 overflow-y-auto pr-1">{activity.map((item) => <button key={item.key} onClick={() => { onOpenChange(false); navigate(item.href); }} className="flex min-h-14 w-full items-start justify-between gap-3 rounded-lg border p-3 text-left hover:border-primary/40"><span><strong className="block text-sm">{item.title}</strong><span className="mt-0.5 block text-xs text-muted-foreground">{item.detail}</span><span className="mt-1 block text-[11px] text-muted-foreground">{format(new Date(item.date), "MMM d, yyyy · h:mm a")}</span></span><ExternalLink size={15} className="mt-1 shrink-0 text-primary" /></button>)}</div> : <p className="py-8 text-center text-sm text-muted-foreground">No linked job, quote, invoice, call or email activity has been recorded.</p>}
             </TabsContent>
 
             {/* ── Emails tab ── */}
@@ -649,6 +702,7 @@ export default function Contacts() {
           </div>
           </>
           )}
+      </div>
       </div>
 
       {editingId && (

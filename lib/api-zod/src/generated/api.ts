@@ -16,7 +16,8 @@ export const CreateQuoteAcceptanceLinkParams = zod.object({
 })
 
 export const CreateQuoteAcceptanceLinkResponse = zod.object({
-  "path": zod.string()
+  "path": zod.string(),
+  "revision": zod.number()
 })
 
 
@@ -282,35 +283,138 @@ export const RetryQuoteResponseNotificationResponse = zod.object({
 
 
 /**
- * @summary Email a draft invoice to its uniquely resolved client contact
+ * @summary Send a reviewed invoice PDF to its linked client contact
  */
 export const SendInvoiceParams = zod.object({
   "id": zod.coerce.number()
 })
 
+export const sendInvoiceBodyIdempotencyKeyMin = 16;
+export const sendInvoiceBodyIdempotencyKeyMax = 100;
+
+export const sendInvoiceBodyRecipientMax = 320;
+
+export const sendInvoiceBodySubjectMax = 200;
+
+export const sendInvoiceBodyMessageMax = 20000;
+
+export const sendInvoiceBodyAttachmentNameRegExp = new RegExp('^[a-zA-Z0-9._-]{1,120}\\.pdf$');
+export const sendInvoiceBodyAttachmentBase64Max = 12000000;
+
+
+
+export const SendInvoiceBody = zod.object({
+  "idempotencyKey": zod.string().min(sendInvoiceBodyIdempotencyKeyMin).max(sendInvoiceBodyIdempotencyKeyMax),
+  "recipient": zod.string().email().max(sendInvoiceBodyRecipientMax),
+  "subject": zod.string().min(1).max(sendInvoiceBodySubjectMax),
+  "message": zod.string().min(1).max(sendInvoiceBodyMessageMax),
+  "attachmentName": zod.string().regex(sendInvoiceBodyAttachmentNameRegExp),
+  "attachmentBase64": zod.string().min(1).max(sendInvoiceBodyAttachmentBase64Max)
+})
+
 export const SendInvoiceResponse = zod.object({
   "id": zod.number(),
-  "invoiceNumber": zod.string(),
+  "deliveryType": zod.enum(['quote', 'invoice', 'email_reply']),
   "quoteId": zod.number().nullish(),
-  "jobId": zod.number().nullish(),
-  "status": zod.enum(['draft', 'sent', 'paid']),
-  "issueDate": zod.string(),
-  "dueDate": zod.string(),
-  "lineItems": zod.array(zod.object({
-  "name": zod.string(),
-  "quantity": zod.number(),
-  "unit": zod.string(),
-  "unitPrice": zod.number(),
-  "total": zod.number()
-})),
-  "subtotal": zod.number(),
-  "vatPercent": zod.number(),
-  "vatAmount": zod.number(),
-  "total": zod.number(),
-  "notes": zod.string().nullish(),
-  "clientName": zod.string().nullish(),
-  "createdAt": zod.coerce.date()
+  "invoiceId": zod.number().nullish(),
+  "emailThreadId": zod.number().nullish(),
+  "quoteRevision": zod.number().nullish(),
+  "recipient": zod.string().email(),
+  "subject": zod.string(),
+  "attachmentName": zod.string().nullable(),
+  "providerMessageId": zod.string().nullable(),
+  "status": zod.enum(['queued', 'sending', 'accepted', 'delivered', 'failed', 'unknown']),
+  "error": zod.string().nullable(),
+  "acceptedAt": zod.coerce.date().nullable(),
+  "deliveredAt": zod.coerce.date().nullable(),
+  "createdAt": zod.coerce.date(),
+  "updatedAt": zod.coerce.date()
 })
+
+
+/**
+ * @summary Send a reviewed quote PDF and its current secure customer response link
+ */
+export const SendQuoteParams = zod.object({
+  "id": zod.coerce.number()
+})
+
+export const sendQuoteBodyOneIdempotencyKeyMin = 16;
+export const sendQuoteBodyOneIdempotencyKeyMax = 100;
+
+export const sendQuoteBodyOneRecipientMax = 320;
+
+export const sendQuoteBodyOneSubjectMax = 200;
+
+export const sendQuoteBodyOneMessageMax = 20000;
+
+export const sendQuoteBodyOneAttachmentNameRegExp = new RegExp('^[a-zA-Z0-9._-]{1,120}\\.pdf$');
+export const sendQuoteBodyOneAttachmentBase64Max = 12000000;
+
+
+export const sendQuoteBodyTwoAcceptanceUrlMax = 2048;
+
+
+
+export const SendQuoteBody = zod.object({
+  "idempotencyKey": zod.string().min(sendQuoteBodyOneIdempotencyKeyMin).max(sendQuoteBodyOneIdempotencyKeyMax),
+  "recipient": zod.string().email().max(sendQuoteBodyOneRecipientMax),
+  "subject": zod.string().min(1).max(sendQuoteBodyOneSubjectMax),
+  "message": zod.string().min(1).max(sendQuoteBodyOneMessageMax),
+  "attachmentName": zod.string().regex(sendQuoteBodyOneAttachmentNameRegExp),
+  "attachmentBase64": zod.string().min(1).max(sendQuoteBodyOneAttachmentBase64Max)
+}).and(zod.object({
+  "revision": zod.number().min(1),
+  "acceptanceUrl": zod.string().url().min(1).max(sendQuoteBodyTwoAcceptanceUrlMax)
+}))
+
+export const SendQuoteResponse = zod.object({
+  "id": zod.number(),
+  "deliveryType": zod.enum(['quote', 'invoice', 'email_reply']),
+  "quoteId": zod.number().nullish(),
+  "invoiceId": zod.number().nullish(),
+  "emailThreadId": zod.number().nullish(),
+  "quoteRevision": zod.number().nullish(),
+  "recipient": zod.string().email(),
+  "subject": zod.string(),
+  "attachmentName": zod.string().nullable(),
+  "providerMessageId": zod.string().nullable(),
+  "status": zod.enum(['queued', 'sending', 'accepted', 'delivered', 'failed', 'unknown']),
+  "error": zod.string().nullable(),
+  "acceptedAt": zod.coerce.date().nullable(),
+  "deliveredAt": zod.coerce.date().nullable(),
+  "createdAt": zod.coerce.date(),
+  "updatedAt": zod.coerce.date()
+})
+
+
+
+
+
+export const ListDocumentDeliveryAttemptsQueryParams = zod.object({
+  "deliveryType": zod.enum(['quote', 'invoice', 'email_reply']),
+  "recordId": zod.coerce.number().min(1)
+})
+
+export const ListDocumentDeliveryAttemptsResponseItem = zod.object({
+  "id": zod.number(),
+  "deliveryType": zod.enum(['quote', 'invoice', 'email_reply']),
+  "quoteId": zod.number().nullish(),
+  "invoiceId": zod.number().nullish(),
+  "emailThreadId": zod.number().nullish(),
+  "quoteRevision": zod.number().nullish(),
+  "recipient": zod.string().email(),
+  "subject": zod.string(),
+  "attachmentName": zod.string().nullable(),
+  "providerMessageId": zod.string().nullable(),
+  "status": zod.enum(['queued', 'sending', 'accepted', 'delivered', 'failed', 'unknown']),
+  "error": zod.string().nullable(),
+  "acceptedAt": zod.coerce.date().nullable(),
+  "deliveredAt": zod.coerce.date().nullable(),
+  "createdAt": zod.coerce.date(),
+  "updatedAt": zod.coerce.date()
+})
+export const ListDocumentDeliveryAttemptsResponse = zod.array(ListDocumentDeliveryAttemptsResponseItem)
 
 
 /**
@@ -1004,6 +1108,7 @@ export const UpdateJobBody = zod.object({
   "estimatedDuration": zod.number().optional(),
   "contactName": zod.string().optional(),
   "contactPhone": zod.string().optional(),
+  "contactId": zod.number().nullish(),
   "assignedEngineer": zod.string().nullish(),
   "serviceType": zod.string().optional(),
   "address": zod.string().optional(),
@@ -1391,6 +1496,7 @@ export const ConvertQuoteToInvoiceResponse = zod.object({
   "invoiceNumber": zod.string(),
   "quoteId": zod.number().nullish(),
   "jobId": zod.number().nullish(),
+  "contactId": zod.number().nullable(),
   "status": zod.enum(['draft', 'sent', 'paid']),
   "issueDate": zod.string(),
   "dueDate": zod.string(),
@@ -2249,6 +2355,7 @@ export const ListInvoicesResponseItem = zod.object({
   "invoiceNumber": zod.string(),
   "quoteId": zod.number().nullish(),
   "jobId": zod.number().nullish(),
+  "contactId": zod.number().nullable(),
   "status": zod.enum(['draft', 'sent', 'paid']),
   "issueDate": zod.string(),
   "dueDate": zod.string(),
@@ -2276,6 +2383,7 @@ export const ListInvoicesResponse = zod.array(ListInvoicesResponseItem)
 export const CreateInvoiceBody = zod.object({
   "quoteId": zod.number().optional(),
   "jobId": zod.number().optional(),
+  "contactId": zod.number().optional(),
   "issueDate": zod.string(),
   "dueDate": zod.string(),
   "lineItems": zod.array(zod.object({
@@ -2298,6 +2406,7 @@ export const CreateInvoiceResponse = zod.object({
   "invoiceNumber": zod.string(),
   "quoteId": zod.number().nullish(),
   "jobId": zod.number().nullish(),
+  "contactId": zod.number().nullable(),
   "status": zod.enum(['draft', 'sent', 'paid']),
   "issueDate": zod.string(),
   "dueDate": zod.string(),
@@ -2330,6 +2439,7 @@ export const GetInvoiceResponse = zod.object({
   "invoiceNumber": zod.string(),
   "quoteId": zod.number().nullish(),
   "jobId": zod.number().nullish(),
+  "contactId": zod.number().nullable(),
   "status": zod.enum(['draft', 'sent', 'paid']),
   "issueDate": zod.string(),
   "dueDate": zod.string(),
@@ -2381,6 +2491,7 @@ export const UpdateInvoiceResponse = zod.object({
   "invoiceNumber": zod.string(),
   "quoteId": zod.number().nullish(),
   "jobId": zod.number().nullish(),
+  "contactId": zod.number().nullable(),
   "status": zod.enum(['draft', 'sent', 'paid']),
   "issueDate": zod.string(),
   "dueDate": zod.string(),
@@ -2685,19 +2796,32 @@ export const ApproveEmailThreadParams = zod.object({
   "id": zod.coerce.number()
 })
 
+export const approveEmailThreadBodyIdempotencyKeyMin = 16;
+export const approveEmailThreadBodyIdempotencyKeyMax = 100;
+
+
+
+export const ApproveEmailThreadBody = zod.object({
+  "idempotencyKey": zod.string().min(approveEmailThreadBodyIdempotencyKeyMin).max(approveEmailThreadBodyIdempotencyKeyMax)
+})
+
 export const ApproveEmailThreadResponse = zod.object({
   "id": zod.number(),
-  "fromEmail": zod.string(),
-  "fromName": zod.string(),
+  "deliveryType": zod.enum(['quote', 'invoice', 'email_reply']),
+  "quoteId": zod.number().nullish(),
+  "invoiceId": zod.number().nullish(),
+  "emailThreadId": zod.number().nullish(),
+  "quoteRevision": zod.number().nullish(),
+  "recipient": zod.string().email(),
   "subject": zod.string(),
-  "bodyText": zod.string(),
-  "bodyHtml": zod.string().nullish(),
-  "status": zod.enum(['pending', 'sent', 'dismissed']),
-  "aiReply": zod.string().nullish(),
-  "editedReply": zod.string().nullish(),
-  "contactId": zod.number().nullish(),
-  "messageId": zod.string().nullish(),
-  "createdAt": zod.coerce.date()
+  "attachmentName": zod.string().nullable(),
+  "providerMessageId": zod.string().nullable(),
+  "status": zod.enum(['queued', 'sending', 'accepted', 'delivered', 'failed', 'unknown']),
+  "error": zod.string().nullable(),
+  "acceptedAt": zod.coerce.date().nullable(),
+  "deliveredAt": zod.coerce.date().nullable(),
+  "createdAt": zod.coerce.date(),
+  "updatedAt": zod.coerce.date()
 })
 
 
@@ -2730,7 +2854,10 @@ export const DismissEmailThreadResponse = zod.object({
 export const GetEmailSettingsResponse = zod.object({
   "autoSend": zod.boolean(),
   "forwardingAddress": zod.string(),
-  "resendConfigured": zod.boolean().describe('True when RESEND_API_KEY is present and outbound delivery is active')
+  "resendConfigured": zod.boolean().describe('True when RESEND_API_KEY is present and outbound delivery is active'),
+  "missingSettings": zod.array(zod.enum(['RESEND_API_KEY', 'RESEND_FROM_EMAIL'])),
+  "webhookConfigured": zod.boolean().describe('True when RESEND_WEBHOOK_SECRET is present for provider delivery events'),
+  "setupInstructions": zod.string()
 })
 
 
@@ -2744,7 +2871,10 @@ export const UpdateEmailSettingsBody = zod.object({
 export const UpdateEmailSettingsResponse = zod.object({
   "autoSend": zod.boolean(),
   "forwardingAddress": zod.string(),
-  "resendConfigured": zod.boolean().describe('True when RESEND_API_KEY is present and outbound delivery is active')
+  "resendConfigured": zod.boolean().describe('True when RESEND_API_KEY is present and outbound delivery is active'),
+  "missingSettings": zod.array(zod.enum(['RESEND_API_KEY', 'RESEND_FROM_EMAIL'])),
+  "webhookConfigured": zod.boolean().describe('True when RESEND_WEBHOOK_SECRET is present for provider delivery events'),
+  "setupInstructions": zod.string()
 })
 
 

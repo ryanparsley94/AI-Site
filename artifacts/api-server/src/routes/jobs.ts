@@ -20,8 +20,10 @@ import {
 } from "../lib/google-calendar";
 import { draftMessage, getCompanyName } from "./marketing";
 import { hasValidSession } from "../lib/adminAuth";
+import { requireSingleCompanyPilot } from "../lib/single-company-pilot";
 
 const router = Router();
+router.use(requireSingleCompanyPilot);
 
 function mapJob(j: typeof jobsTable.$inferSelect) {
   return {
@@ -55,11 +57,26 @@ router.get("/jobs", async (req, res): Promise<void> => {
 router.post("/jobs", async (req, res): Promise<void> => {
   const parsed = CreateJobBody.safeParse(req.body);
   if (!parsed.success) { res.status(400).json({ error: parsed.error.message }); return; }
-  const { scheduledAt, estimatedValue, ...rest } = parsed.data;
+  const companyId = res.locals.pilotCompanyId as number;
+  const { scheduledAt, estimatedValue, contactId, ...rest } = parsed.data;
+  let contactName = rest.contactName;
+  let contactPhone = rest.contactPhone;
+  if (contactId) {
+    const [contact] = await db.select().from(contactsTable).where(and(
+      eq(contactsTable.id, contactId), eq(contactsTable.companyId, companyId),
+    ));
+    if (!contact) { res.status(404).json({ error: "The linked customer was not found in this business." }); return; }
+    contactName = contact.name;
+    contactPhone = contact.phone;
+  }
   const [row] = await db
     .insert(jobsTable)
     .values({
       ...rest,
+      contactId: contactId ?? null,
+      contactName,
+      contactPhone,
+      companyId,
       scheduledAt: scheduledAt ? new Date(scheduledAt) : new Date(),
       estimatedValue: estimatedValue !== undefined ? String(estimatedValue) : null,
     })
@@ -95,8 +112,22 @@ router.patch("/jobs/:id", async (req, res): Promise<void> => {
   if (!params.success) { res.status(400).json({ error: "Invalid id" }); return; }
   const parsed = UpdateJobBody.safeParse(req.body);
   if (!parsed.success) { res.status(400).json({ error: parsed.error.message }); return; }
-  const { scheduledAt, estimatedValue, quoteId, ...rest } = parsed.data;
+  const { scheduledAt, estimatedValue, quoteId, contactId, ...rest } = parsed.data;
   const updateData: Record<string, unknown> = { ...rest };
+  const companyId = res.locals.pilotCompanyId as number;
+  if (contactId !== undefined) {
+    if (contactId === null) {
+      updateData.contactId = null;
+    } else {
+      const [contact] = await db.select().from(contactsTable).where(and(
+        eq(contactsTable.id, contactId), eq(contactsTable.companyId, companyId),
+      ));
+      if (!contact) { res.status(404).json({ error: "The linked customer was not found in this business." }); return; }
+      updateData.contactId = contact.id;
+      updateData.contactName = contact.name;
+      updateData.contactPhone = contact.phone;
+    }
+  }
   if (scheduledAt !== undefined) updateData.scheduledAt = new Date(scheduledAt);
   if (estimatedValue !== undefined) updateData.estimatedValue = String(estimatedValue);
 

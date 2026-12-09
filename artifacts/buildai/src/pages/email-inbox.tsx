@@ -8,8 +8,9 @@ import {
   useDismissEmailThread,
   useDeleteEmailThread,
   useGetEmailSettings,
-  useUpdateEmailSettings,
   useCreateEmailThread,
+  useListDocumentDeliveryAttempts,
+  getListDocumentDeliveryAttemptsQueryKey,
   ListEmailThreadsParams,
 } from "@workspace/api-client-react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -35,7 +36,6 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
-import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
 import {
@@ -46,6 +46,7 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
+import { DeliveryStatus } from "@/components/email/delivery-status";
 
 type StatusFilter = "all" | "pending" | "sent" | "dismissed";
 
@@ -214,21 +215,7 @@ const statusConfig = {
 
 function SettingsPanel({ onClose }: { onClose: () => void }) {
   const { data: settings, isLoading } = useGetEmailSettings();
-  const updateSettings = useUpdateEmailSettings();
   const { toast } = useToast();
-  const queryClient = useQueryClient();
-
-  const handleToggleAutoSend = (checked: boolean) => {
-    updateSettings.mutate(
-      { data: { autoSend: checked } },
-      {
-        onSuccess: () => {
-          queryClient.invalidateQueries({ queryKey: ["/api/email-threads/settings"] });
-          toast({ title: checked ? "Auto-send enabled" : "Auto-send disabled" });
-        },
-      }
-    );
-  };
 
   const handleCopy = () => {
     if (settings?.forwardingAddress) {
@@ -270,26 +257,19 @@ function SettingsPanel({ onClose }: { onClose: () => void }) {
               <div>
                 <p className="text-sm font-medium text-amber-800">Email delivery not configured</p>
                 <p className="text-xs text-amber-700 mt-0.5">
-                  Add <code className="bg-amber-100 px-1 rounded">RESEND_API_KEY</code> and{" "}
-                  <code className="bg-amber-100 px-1 rounded">RESEND_FROM_EMAIL</code> as Replit Secrets to enable outbound sending. Until then, drafts stay pending and sending is unavailable.
+                  In Replit Secrets, add {settings?.missingSettings?.map((name, index) => <span key={name}><code className="bg-amber-100 px-1 rounded">{name}</code>{index < (settings.missingSettings?.length ?? 0) - 1 ? " and " : ""}</span>)}. Verify the sender domain in Resend. Until then, drafts stay pending and sending is unavailable.
                 </p>
               </div>
             </div>
           )}
 
-          {/* Auto-send toggle */}
-          <div className="flex items-center justify-between py-3 border-b">
+          <div className="rounded-lg border border-border px-4 py-3">
             <div>
-              <Label className="text-sm font-medium">Auto-send replies</Label>
+              <Label className="text-sm font-medium">Manual review required</Label>
               <p className="text-xs text-muted-foreground mt-0.5">
-                When on, the AI reply is sent immediately without approval
+                CREWON keeps each reply as a draft until a contractor reviews and confirms it.
               </p>
             </div>
-            <Switch
-              checked={settings?.autoSend ?? false}
-              onCheckedChange={handleToggleAutoSend}
-              disabled={updateSettings.isPending}
-            />
           </div>
 
           {/* Forwarding / webhook address */}
@@ -307,10 +287,9 @@ function SettingsPanel({ onClose }: { onClose: () => void }) {
               </Button>
             </div>
             <p className="text-xs text-muted-foreground mt-2">
-              Set <code className="bg-muted px-1 rounded text-xs">RESEND_WEBHOOK_SECRET</code> (from Resend → Webhooks → Signing secret) and{" "}
-              <code className="bg-muted px-1 rounded text-xs">RESEND_API_KEY</code> as environment secrets, then add this URL as your Resend inbound webhook endpoint.
-              Emails routed to your Resend inbound address will automatically appear here with AI-drafted replies.
+              Set <code className="bg-muted px-1 rounded text-xs">RESEND_WEBHOOK_SECRET</code> in Replit Secrets, then configure this URL in Resend for inbound email and delivery events. Inbound messages appear as drafts; replies are never sent without contractor approval.
             </p>
+            {settings?.resendConfigured && !settings.webhookConfigured && <p className="mt-2 text-xs text-amber-700">Provider acceptance is available, but delivery receipts are not configured. Add <code>RESEND_WEBHOOK_SECRET</code> and enable Resend delivery events to track final delivery.</p>}
           </div>
         </>
       )}
@@ -331,6 +310,11 @@ function EmailDetail({
   const updateThread = useUpdateEmailThread();
   const approveThread = useApproveEmailThread();
   const dismissThread = useDismissEmailThread();
+  const emailSettings = useGetEmailSettings();
+  const deliveryAttempts = useListDocumentDeliveryAttempts(
+    { deliveryType: "email_reply", recordId: id },
+    { query: { queryKey: getListDocumentDeliveryAttemptsQueryKey({ deliveryType: "email_reply", recordId: id }), enabled: Boolean(thread) } },
+  );
   const queryClient = useQueryClient();
   const { toast } = useToast();
 
@@ -357,13 +341,20 @@ function EmailDetail({
   const handleApprove = () => {
     if (!thread) return;
     approveThread.mutate(
-      { id: thread.id },
+      { id: thread.id, data: { idempotencyKey: crypto.randomUUID().replaceAll("-", "") } },
       {
-        onSuccess: () => {
+        onSuccess: (attempt) => {
           queryClient.invalidateQueries({ queryKey: ["/api/email-threads"] });
           queryClient.invalidateQueries({ queryKey: ["/api/email-threads", id] });
-          toast({ title: "Reply sent!" });
-          onClose();
+          queryClient.invalidateQueries({ queryKey: ["/api/document-delivery-attempts"] });
+          if (attempt.status === "accepted") {
+            toast({ title: "Email accepted by provider", description: "Delivery is not confirmed yet." });
+            onClose();
+          } else if (attempt.status === "unknown") {
+            toast({ title: "Email result is unknown", description: "Check the provider before trying again.", variant: "destructive" });
+          } else {
+            toast({ title: "Email was not accepted", description: attempt.error ?? "Check the email setup and retry.", variant: "destructive" });
+          }
         },
         onError: (err: unknown) => {
           const msg =
@@ -404,6 +395,10 @@ function EmailDetail({
   const displayReply = isEditing
     ? editedReply
     : thread.editedReply ?? thread.aiReply ?? "";
+  const latestAttempt = deliveryAttempts.data?.[deliveryAttempts.data.length - 1];
+  const recipientValid = thread.fromEmail.length <= 320 && /^[^\s@<>(),;]+@[^\s@<>(),;]+\.[^\s@<>(),;]+$/.test(thread.fromEmail.trim());
+  const sendBlocked = !emailSettings.data?.resendConfigured || !recipientValid ||
+    Boolean(latestAttempt && ["queued", "sending", "accepted", "delivered", "unknown"].includes(latestAttempt.status));
 
   return (
     <div className="flex-1 flex flex-col overflow-hidden">
@@ -441,6 +436,17 @@ function EmailDetail({
       </div>
 
       <div className="flex-1 overflow-y-auto p-5 space-y-6">
+        <DeliveryStatus deliveryType="email_reply" recordId={thread.id} />
+        <div className="rounded-lg border border-border bg-card p-3 text-sm">
+          <p><span className="font-medium">Reply recipient:</span> {thread.fromEmail || "Not recorded"}</p>
+          {!recipientValid && <p className="mt-2 text-destructive" role="alert">This sender address is invalid. Correct the customer email record before sending; CREWON will not guess a recipient.</p>}
+          {!emailSettings.data?.resendConfigured && <p className="mt-2 text-amber-700" role="status" data-testid="reply-email-not-configured">
+            Email sending is unavailable. In Replit Secrets, add {emailSettings.data?.missingSettings?.join(" and ") || "RESEND_API_KEY and RESEND_FROM_EMAIL"}, then verify the sender domain in Resend. Saving this reply only keeps a draft.
+          </p>}
+          {emailSettings.data?.resendConfigured && !emailSettings.data.webhookConfigured && <p className="mt-2 text-amber-700" role="status">
+            The provider can accept this reply, but delivery receipts need <code>RESEND_WEBHOOK_SECRET</code> and a configured Resend webhook.
+          </p>}
+        </div>
         {/* Original email body */}
         <div>
           <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-2">
@@ -510,11 +516,11 @@ function EmailDetail({
         <div className="p-4 border-t flex items-center gap-3 bg-background">
           <Button
             onClick={handleApprove}
-            disabled={approveThread.isPending}
+            disabled={approveThread.isPending || sendBlocked}
             className="gap-2"
           >
             <Send size={15} />
-            {approveThread.isPending ? "Sending…" : "Approve & Send"}
+            {approveThread.isPending ? "Sending…" : !emailSettings.data?.resendConfigured ? "Email not configured" : !recipientValid ? "Recipient invalid" : "Approve & Send"}
           </Button>
           <Button
             variant="outline"

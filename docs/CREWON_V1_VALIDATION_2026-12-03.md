@@ -131,3 +131,76 @@ No assertion here implies a browser-to-real-DB end-to-end pass.
 - No owner permission was needed to provision this local test database.
   The task tracker still reported 16 concurrency-blocked pending tasks and no
   active task; no duplicate tasks were submitted.
+
+## Update — 9 December 2026
+
+### Checkout and integration state
+
+- Current review branch: `review/crewon-isolated-v1-validation`.
+- HEAD remains `0057d2f4451332126e352ad1a3c5bb92e92b0615`; the recovery changes
+  are uncommitted in this branch. No main merge, GitHub PR edit, publish, or
+  deployment was performed.
+- PR #15 Quick Actions and PR #16 Quotes to Chase are present in this working
+  copy. The GitHub drafts were not merged or changed.
+- Task #165 is the active recovery assignment. Task #77 remains listed as
+  active; this work did not resume or edit it.
+
+### Latest verification
+
+| Check | Result |
+| --- | --- |
+| API workflow and financial integration suite | **12 passed, 0 failed, 0 skipped** |
+| API isolation guard unit tests | **4 passed, 0 failed, 0 skipped** |
+| Mocked browser tests | **19 passed, 0 failed** |
+| Frontend typecheck | passed |
+| API typecheck | passed |
+| Frontend build | passed, with non-fatal sourcemap and large-chunk warnings |
+| API build | passed |
+| Git diff whitespace check | passed |
+| Development API health endpoint | HTTP 200 |
+
+The browser suite used 390×844 viewport emulation with fictional fixtures and
+intercepted API requests. This is not a physical iPhone test and did not write
+to the application database. The unauthenticated development landing page
+rendered; signed-in flows were tested with mocked browser data.
+
+The disposable PostgreSQL target was rechecked after all API tests:
+`crewon_disposable_test`, role `crewontest`, loopback `127.0.0.1:55439`,
+non-superuser. Company, contact, quote, job, invoice, delivery-attempt,
+email-thread and contact-site counts were all zero. The temporary PostgreSQL
+process was stopped.
+
+API coverage now includes reviewed quote send with PDF/link and recipient
+validation, invoice send with the correct linked record and idempotent retry,
+approved inbox reply and invalid-recipient rejection, and fictional Tradify
+customer/site import preview and contact association. All email sends used an
+injected mock provider; no real email or SMS was sent.
+
+### Configuration and release gates
+
+- Resend is not configured: `RESEND_API_KEY`, `RESEND_FROM_EMAIL`, and
+  `RESEND_WEBHOOK_SECRET` are required. The UI now blocks sending and shows
+  setup instructions until the sender is verified.
+- Invoice/deposit payment checkout is not implemented or configured. The
+  invoice screen explicitly distinguishes this from CREWON subscription billing.
+- QuickBooks/Xero connection and export code exists, but no live OAuth setup or
+  export was tested. Tradify customer/site CSV import code exists and passed
+  the fictional disposable-DB checks above.
+- Quotes to Chase is a read-only suggestion queue at days 2, 5 and 10; it does
+  not schedule or send messages. Existing post-job marketing drafts require
+  manual approval, but no per-contact consent/opt-out field was found, so new
+  automated messaging remains unimplemented.
+- Missed-call textback, appointment reminders, on-my-way messages, customer
+  review requests and a full cross-channel conversation timeline are not
+  verified live features. Calendar job sync is not customer appointment booking.
+- Individual company authentication and cross-company data isolation remain
+  release blockers. No physical iPhone, real provider delivery, payment, Xero,
+  QuickBooks or published-version test was run.
+
+### Workflow migration caveat
+
+Restarting the managed API workflow caused its normal startup to log
+`Database migrations applied` against that workflow's configured database. The
+isolated API test suite was separately pinned to the disposable database, but
+the workflow's configured database was not inspected, so the exact migration
+effects and existing data state are unknown. No production database was queried.

@@ -2,7 +2,12 @@ import type { Company, Invoice } from "@workspace/api-client-react";
 import { formatCurrency } from "./utils";
 import { loadPdfLogo, pdfBranding, PDF_INK } from "./pdf-branding";
 
-export async function downloadInvoicePDF(invoice: Invoice, company: Company) {
+export async function downloadInvoicePDF(
+  invoice: Invoice,
+  company: Company,
+  context?: { customerName?: string | null; billingAddress?: string | null; siteAddress?: string | null; jobReference?: string | null },
+  download = true,
+): Promise<Uint8Array> {
   const [{ default: jsPDF }, { default: autoTable }, logo] = await Promise.all([
     import("jspdf"), import("jspdf-autotable"), loadPdfLogo(company.logoUrl),
   ]);
@@ -80,7 +85,10 @@ export async function downloadInvoicePDF(invoice: Invoice, company: Company) {
     }
     y += 4;
   };
-  paragraph("Bill to", invoice.clientName || "—");
+  paragraph("Bill to", [context?.customerName || invoice.clientName, context?.billingAddress].filter(Boolean).join("\n") || "—");
+  if (context?.jobReference || context?.siteAddress) {
+    paragraph("Job / Site", [context?.jobReference, context?.siteAddress].filter(Boolean).join("\n"));
+  }
   ensure(24);
   const items = invoice.lineItems as Array<{ name: string; quantity: number; unitPrice: number; total: number }>;
   autoTable(doc, {
@@ -124,5 +132,7 @@ export async function downloadInvoicePDF(invoice: Invoice, company: Company) {
     doc.text(doc.splitTextToSize(`${name}  |  ${invoice.invoiceNumber}`, 145), margin, 288);
     doc.text(`Page ${page} of ${pages}`, right, 290, { align: "right" });
   }
-  doc.save(`invoice-${invoice.invoiceNumber.replace(/\s+/g, "-").toLowerCase()}.pdf`);
+  const bytes = new Uint8Array(doc.output("arraybuffer"));
+  if (download) doc.save(`invoice-${invoice.invoiceNumber.replace(/\s+/g, "-").toLowerCase()}.pdf`);
+  return bytes;
 }

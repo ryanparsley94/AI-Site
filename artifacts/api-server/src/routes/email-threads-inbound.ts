@@ -29,6 +29,7 @@ import { openai } from "@workspace/integrations-openai-ai-server";
 import { Webhook } from "svix";
 import { Resend } from "resend";
 import { logger } from "../lib/logger";
+import { markDeliveryAttemptFromWebhook } from "../lib/document-delivery";
 
 const router = Router();
 
@@ -136,39 +137,6 @@ export async function draftAiReply(
   return completion.choices[0]?.message?.content?.trim() ?? "";
 }
 
-/**
- * Send an email reply via Resend.
- * Returns true only when the provider accepted the message.
- * Returns false when RESEND_API_KEY is absent or the provider call fails.
- */
-export async function sendEmailReply(
-  toEmail: string,
-  toName: string,
-  subject: string,
-  body: string
-): Promise<boolean> {
-  const resend = getResendClient();
-  if (!resend || !process.env.RESEND_FROM_EMAIL) return false;
-  try {
-    const company = await getOrCreateCompany();
-    const fromAddress = process.env.RESEND_FROM_EMAIL;
-    const result = await resend.emails.send({
-      from: `${company.name} <${fromAddress}>`,
-      to: [toName ? `${toName} <${toEmail}>` : toEmail],
-      subject: subject.startsWith("Re:") ? subject : `Re: ${subject}`,
-      text: body,
-    });
-    if (result.error) {
-      logger.error({ err: result.error }, "Resend rejected email send");
-      return false;
-    }
-    return true;
-  } catch (err) {
-    logger.error({ err }, "Failed to send email via Resend");
-    return false;
-  }
-}
-
 // ─── Svix signature verification ─────────────────────────────────────────────
 
 /**
@@ -256,15 +224,24 @@ router.post("/email-threads/inbound", async (req, res): Promise<void> => {
   }
 
   // Step 2: Parse Resend email.received envelope
-  const event = req.body as ResendEmailReceivedEvent;
+  const event = req.body as { type?: string; created_at?: string; data?: { email_id?: string } };
 
-  // Silently accept non-email events (Resend may send other event types)
+  // Reconcile outbound delivery receipts before handling inbound messages.
   if (event.type !== "email.received") {
+    if (event.type?.startsWith("email.") && event.data?.email_id) {
+      const updated = await markDeliveryAttemptFromWebhook(
+        event.data.email_id,
+        event.type,
+        event.created_at ? new Date(event.created_at) : new Date(),
+      );
+      res.json({ ok: true, deliveryUpdated: updated });
+      return;
+    }
     res.json({ ok: true });
     return;
   }
 
-  const emailData = event.data;
+  const emailData = req.body.data as ResendEmailReceivedEvent["data"] | undefined;
   if (!emailData || !emailData.email_id) {
     res.status(400).json({ error: "Missing email_id in webhook payload" });
     return;
@@ -317,14 +294,6 @@ router.post("/email-threads/inbound", async (req, res): Promise<void> => {
 
   // We now hold exclusive ownership of this email_id.
   //
-  // CRITICAL: once sendEmailReply() is called (even if it returns false due to a
-  // provider error), we must NOT delete the claim row. Deleting it would allow a
-  // Resend retry to reclaim and re-send, producing a duplicate reply.
-  //
-  // The claim row is only safe to delete when the error occurs STRICTLY BEFORE
-  // any send attempt, meaning no email could possibly have been dispatched.
-  let sendAttempted = false;
-
   try {
     // Step 4: Fetch full email body from Resend receiving API.
     // The webhook envelope carries only metadata (email_id, from, subject).
@@ -386,19 +355,10 @@ router.post("/email-threads/inbound", async (req, res): Promise<void> => {
     // Step 6: Draft AI reply
     const aiReply = await draftAiReply(subject, bodyText, fromName, fromEmail);
 
-    // Step 7: Auto-send if configured.
-    // Set sendAttempted = true BEFORE calling the provider so that any crash
-    // or exception after this point does not delete the dedup guard.
-    const company = await getOrCreateCompany();
-    let finalStatus = "pending";
-    if (company.emailAutoSend && aiReply) {
-      sendAttempted = true;
-      const sent = await sendEmailReply(fromEmail, fromName, subject, aiReply);
-      if (sent) finalStatus = "sent";
-      // Send failure keeps the thread pending for manual approval
-    }
+    // Replies always require a contractor to review and approve them.
+    const finalStatus = "pending";
 
-    // Step 8: Update the placeholder with full data and final status
+    // Update the placeholder with full data and an explicitly reviewed state.
     await db
       .update(emailThreadsTable)
       .set({
@@ -413,22 +373,12 @@ router.post("/email-threads/inbound", async (req, res): Promise<void> => {
     res.json({ ok: true });
   } catch (err) {
     logger.error({ err }, "Email inbound processing error");
-    if (!sendAttempted) {
-      // No email was sent; safe to release the claim so Resend can retry.
-      try {
-        await db.delete(emailThreadsTable).where(eq(emailThreadsTable.id, claimedRowId));
-      } catch (delErr) {
-        logger.warn({ err: delErr }, "Could not clean up processing placeholder");
-      }
-    } else {
-      // sendAttempted is true: the provider call was made (outcome unknown if we
-      // crashed mid-call). Leave the "processing" row as a permanent dedup guard
-      // so a Resend retry hits the unique constraint and is acknowledged without
-      // sending again. Operators can inspect processing rows to investigate.
-      logger.error(
-        { claimedRowId },
-        "Email may have been sent but state could not be persisted — leaving processing row to prevent duplicate sends"
-      );
+    // Inbound processing never sends an outbound reply. Releasing the claim is
+    // safe here; the provider can retry the signed inbound event.
+    try {
+      await db.delete(emailThreadsTable).where(eq(emailThreadsTable.id, claimedRowId));
+    } catch (delErr) {
+      logger.warn({ err: delErr }, "Could not clean up processing placeholder");
     }
     res.status(500).json({ error: "Internal error" });
   }

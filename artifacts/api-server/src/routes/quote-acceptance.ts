@@ -82,21 +82,22 @@ quoteSharingRouter.use(requireSingleCompanyPilot);
 quoteSharingRouter.post("/quotes/:id/acceptance-link", guarded(async (req, res) => {
   const id = quoteId(req.params.id);
   const token = newAcceptanceToken();
-  await db.transaction(async tx => {
+  const revision = await db.transaction(async tx => {
     await tx.execute(sql`SELECT id FROM quotes WHERE id = ${id} FOR UPDATE`);
     const [q] = await tx.select().from(quotesTable).where(eq(quotesTable.id, id));
     if (!q) throw new QuoteError("Quote not found.", 404);
     assertShareable(q);
     publicQuote(q); // Refuse to share inconsistent commercial totals.
-    await tx.update(quotesTable).set({
+    const [updated] = await tx.update(quotesTable).set({
       acceptanceTokenHash: tokenHash(token), sharedAt: new Date(),
       respondedAt: null, changeRequest: null, revision: q.revision + 1,
       responseAction: null, responseReason: null, responseRevision: null,
       responseNotificationStatus: "not_sent", responseNotificationError: null,
       responseNotificationRecipient: null, responseNotificationSentAt: null,
-    }).where(eq(quotesTable.id, id));
+    }).where(eq(quotesTable.id, id)).returning({ revision: quotesTable.revision });
+    return updated.revision;
   });
-  res.json(CreateQuoteAcceptanceLinkResponse.parse({ path: `/quote/accept/${token}` }));
+  res.json(CreateQuoteAcceptanceLinkResponse.parse({ path: `/quote/accept/${token}`, revision }));
 }));
 
 function parseToken(req: Request) {

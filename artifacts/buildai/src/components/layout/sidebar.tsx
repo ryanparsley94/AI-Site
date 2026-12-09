@@ -19,6 +19,7 @@ import {
   Database,
   Inbox,
   LayoutDashboard,
+  ListChecks,
   Phone,
   Receipt,
   Settings,
@@ -40,6 +41,7 @@ const navGroups = [
       { href: "/tasks", label: "Tasks", icon: ClipboardList },
       { href: "/calls", label: "Enquiries", icon: Phone },
       { href: "/sales", label: "Sales", icon: BriefcaseBusiness },
+      { href: "/follow-ups", label: "Quotes to chase", icon: ListChecks },
     ],
   },
   {

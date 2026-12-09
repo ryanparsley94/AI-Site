@@ -45,7 +45,9 @@ import type {
   CreateQuoteAcceptanceLink200,
   CreateTaskBody,
   DashboardSummary,
+  DocumentDeliveryAttempt,
   EmailInboundPayload,
+  EmailReplyApproval,
   EmailSettings,
   EmailSettingsInput,
   EmailThread,
@@ -62,6 +64,7 @@ import type {
   GetWidgetSlotsParams,
   HealthStatus,
   Invoice,
+  InvoiceEmailSend,
   InvoiceInput,
   InvoiceUpdate,
   Job,
@@ -69,6 +72,7 @@ import type {
   JobUpdate,
   ListCallsParams,
   ListContactsParams,
+  ListDocumentDeliveryAttemptsParams,
   ListEmailThreadsParams,
   ListInvoicesParams,
   ListJobsParams,
@@ -81,6 +85,7 @@ import type {
   PriceSearchResult,
   PublicQuote,
   Quote,
+  QuoteEmailSend,
   QuoteInput,
   QuoteUpdate,
   RespondToPublicQuoteBody,
@@ -419,16 +424,17 @@ export const getSendInvoiceUrl = (id: number,) => {
 }
 
 /**
- * @summary Email a draft invoice to its uniquely resolved client contact
+ * @summary Send a reviewed invoice PDF to its linked client contact
  */
-export const sendInvoice = async (id: number, options?: Parameters<typeof customFetch>[1]): Promise<Invoice> => {
+export const sendInvoice = async (id: number,
+    invoiceEmailSend: InvoiceEmailSend, options?: Parameters<typeof customFetch>[1]): Promise<DocumentDeliveryAttempt> => {
 
-  return customFetch<Invoice>(getSendInvoiceUrl(id),
+  return customFetch<DocumentDeliveryAttempt>(getSendInvoiceUrl(id),
   {
     ...options,
-    method: 'POST'
-
-
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(invoiceEmailSend)
   }
 );}
 
@@ -437,8 +443,8 @@ export const sendInvoice = async (id: number, options?: Parameters<typeof custom
 
 
 export const getSendInvoiceMutationOptions = <TError = ErrorType<void>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof sendInvoice>>, TError,{id: number}, TContext>, request?: SecondParameter<typeof customFetch>}
-): UseMutationOptions<Awaited<ReturnType<typeof sendInvoice>>, TError,{id: number}, TContext> => {
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof sendInvoice>>, TError,{id: number;data: BodyType<InvoiceEmailSend>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof sendInvoice>>, TError,{id: number;data: BodyType<InvoiceEmailSend>}, TContext> => {
 
 const mutationKey = ['sendInvoice'];
 const {mutation: mutationOptions, request: requestOptions} = options ?
@@ -450,10 +456,10 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
 
 
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof sendInvoice>>, {id: number}> = (props) => {
-          const {id} = props ?? {};
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof sendInvoice>>, {id: number;data: BodyType<InvoiceEmailSend>}> = (props) => {
+          const {id,data} = props ?? {};
 
-          return  sendInvoice(id,requestOptions)
+          return  sendInvoice(id,data,requestOptions)
         }
 
 
@@ -464,22 +470,172 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
   return  { mutationFn, ...mutationOptions }}
 
     export type SendInvoiceMutationResult = NonNullable<Awaited<ReturnType<typeof sendInvoice>>>
-
+    export type SendInvoiceMutationBody = BodyType<InvoiceEmailSend>
     export type SendInvoiceMutationError = ErrorType<void>
 
     /**
- * @summary Email a draft invoice to its uniquely resolved client contact
+ * @summary Send a reviewed invoice PDF to its linked client contact
  */
 export const useSendInvoice = <TError = ErrorType<void>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof sendInvoice>>, TError,{id: number}, TContext>, request?: SecondParameter<typeof customFetch>}
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof sendInvoice>>, TError,{id: number;data: BodyType<InvoiceEmailSend>}, TContext>, request?: SecondParameter<typeof customFetch>}
  ): UseMutationResult<
         Awaited<ReturnType<typeof sendInvoice>>,
         TError,
-        {id: number},
+        {id: number;data: BodyType<InvoiceEmailSend>},
         TContext
       > => {
       return useMutation(getSendInvoiceMutationOptions(options));
     }
+
+export const getSendQuoteUrl = (id: number,) => {
+
+
+
+
+  return `/api/quotes/${id}/send`
+}
+
+/**
+ * @summary Send a reviewed quote PDF and its current secure customer response link
+ */
+export const sendQuote = async (id: number,
+    quoteEmailSend: QuoteEmailSend, options?: Parameters<typeof customFetch>[1]): Promise<DocumentDeliveryAttempt> => {
+
+  return customFetch<DocumentDeliveryAttempt>(getSendQuoteUrl(id),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(quoteEmailSend)
+  }
+);}
+
+
+
+
+
+export const getSendQuoteMutationOptions = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof sendQuote>>, TError,{id: number;data: BodyType<QuoteEmailSend>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof sendQuote>>, TError,{id: number;data: BodyType<QuoteEmailSend>}, TContext> => {
+
+const mutationKey = ['sendQuote'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof sendQuote>>, {id: number;data: BodyType<QuoteEmailSend>}> = (props) => {
+          const {id,data} = props ?? {};
+
+          return  sendQuote(id,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type SendQuoteMutationResult = NonNullable<Awaited<ReturnType<typeof sendQuote>>>
+    export type SendQuoteMutationBody = BodyType<QuoteEmailSend>
+    export type SendQuoteMutationError = ErrorType<void>
+
+    /**
+ * @summary Send a reviewed quote PDF and its current secure customer response link
+ */
+export const useSendQuote = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof sendQuote>>, TError,{id: number;data: BodyType<QuoteEmailSend>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof sendQuote>>,
+        TError,
+        {id: number;data: BodyType<QuoteEmailSend>},
+        TContext
+      > => {
+      return useMutation(getSendQuoteMutationOptions(options));
+    }
+
+export const getListDocumentDeliveryAttemptsUrl = (params: ListDocumentDeliveryAttemptsParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/document-delivery-attempts?${stringifiedParams}` : `/api/document-delivery-attempts`
+}
+
+export const listDocumentDeliveryAttempts = async (params: ListDocumentDeliveryAttemptsParams, options?: Parameters<typeof customFetch>[1]): Promise<DocumentDeliveryAttempt[]> => {
+
+  return customFetch<DocumentDeliveryAttempt[]>(getListDocumentDeliveryAttemptsUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListDocumentDeliveryAttemptsQueryKey = (params?: ListDocumentDeliveryAttemptsParams,) => {
+    return [
+    `/api/document-delivery-attempts`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getListDocumentDeliveryAttemptsQueryOptions = <TData = Awaited<ReturnType<typeof listDocumentDeliveryAttempts>>, TError = ErrorType<void>>(params: ListDocumentDeliveryAttemptsParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof listDocumentDeliveryAttempts>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListDocumentDeliveryAttemptsQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listDocumentDeliveryAttempts>>> = ({ signal }) => listDocumentDeliveryAttempts(params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listDocumentDeliveryAttempts>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type ListDocumentDeliveryAttemptsQueryResult = NonNullable<Awaited<ReturnType<typeof listDocumentDeliveryAttempts>>>
+export type ListDocumentDeliveryAttemptsQueryError = ErrorType<void>
+
+
+
+export function useListDocumentDeliveryAttempts<TData = Awaited<ReturnType<typeof listDocumentDeliveryAttempts>>, TError = ErrorType<void>>(
+ params: ListDocumentDeliveryAttemptsParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof listDocumentDeliveryAttempts>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getListDocumentDeliveryAttemptsQueryOptions(params,options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
 
 export const getVoiceCommandUrl = () => {
 
@@ -5626,14 +5782,15 @@ export const getApproveEmailThreadUrl = (id: number,) => {
 /**
  * @summary Approve and send the AI reply for an email thread
  */
-export const approveEmailThread = async (id: number, options?: Parameters<typeof customFetch>[1]): Promise<EmailThread> => {
+export const approveEmailThread = async (id: number,
+    emailReplyApproval: EmailReplyApproval, options?: Parameters<typeof customFetch>[1]): Promise<DocumentDeliveryAttempt> => {
 
-  return customFetch<EmailThread>(getApproveEmailThreadUrl(id),
+  return customFetch<DocumentDeliveryAttempt>(getApproveEmailThreadUrl(id),
   {
     ...options,
-    method: 'POST'
-
-
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(emailReplyApproval)
   }
 );}
 
@@ -5642,8 +5799,8 @@ export const approveEmailThread = async (id: number, options?: Parameters<typeof
 
 
 export const getApproveEmailThreadMutationOptions = <TError = ErrorType<void>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof approveEmailThread>>, TError,{id: number}, TContext>, request?: SecondParameter<typeof customFetch>}
-): UseMutationOptions<Awaited<ReturnType<typeof approveEmailThread>>, TError,{id: number}, TContext> => {
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof approveEmailThread>>, TError,{id: number;data: BodyType<EmailReplyApproval>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof approveEmailThread>>, TError,{id: number;data: BodyType<EmailReplyApproval>}, TContext> => {
 
 const mutationKey = ['approveEmailThread'];
 const {mutation: mutationOptions, request: requestOptions} = options ?
@@ -5655,10 +5812,10 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
 
 
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof approveEmailThread>>, {id: number}> = (props) => {
-          const {id} = props ?? {};
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof approveEmailThread>>, {id: number;data: BodyType<EmailReplyApproval>}> = (props) => {
+          const {id,data} = props ?? {};
 
-          return  approveEmailThread(id,requestOptions)
+          return  approveEmailThread(id,data,requestOptions)
         }
 
 
@@ -5669,18 +5826,18 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
   return  { mutationFn, ...mutationOptions }}
 
     export type ApproveEmailThreadMutationResult = NonNullable<Awaited<ReturnType<typeof approveEmailThread>>>
-
+    export type ApproveEmailThreadMutationBody = BodyType<EmailReplyApproval>
     export type ApproveEmailThreadMutationError = ErrorType<void>
 
     /**
  * @summary Approve and send the AI reply for an email thread
  */
 export const useApproveEmailThread = <TError = ErrorType<void>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof approveEmailThread>>, TError,{id: number}, TContext>, request?: SecondParameter<typeof customFetch>}
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof approveEmailThread>>, TError,{id: number;data: BodyType<EmailReplyApproval>}, TContext>, request?: SecondParameter<typeof customFetch>}
  ): UseMutationResult<
         Awaited<ReturnType<typeof approveEmailThread>>,
         TError,
-        {id: number},
+        {id: number;data: BodyType<EmailReplyApproval>},
         TContext
       > => {
       return useMutation(getApproveEmailThreadMutationOptions(options));

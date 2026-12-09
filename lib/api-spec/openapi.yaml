@@ -154,7 +154,7 @@ paths:
         "400": { description: Invalid recipient or attachment }
         "401": { description: Admin session required }
         "404": { description: Quote not found }
-        "409": { description: Quote changed, no longer reviewed, or a prior send is unresolved }
+        "409": { description: "Quote changed, no longer reviewed, or a prior send is unresolved" }
   /document-delivery-attempts:
     get:
       operationId: listDocumentDeliveryAttempts
@@ -1555,13 +1555,18 @@ paths:
           required: true
           schema:
             type: number
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/EmailReplyApproval" }
       responses:
         "200":
-          description: Reply sent
+          description: Reply send attempt result
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/EmailThread"
+                $ref: "#/components/schemas/DocumentDeliveryAttempt"
         "404":
           description: Not found
 
@@ -2434,6 +2439,8 @@ components:
           type: string
         contactPhone:
           type: string
+        contactId:
+          type: ["integer", "null"]
         assignedEngineer:
           type: ["string", "null"]
         serviceType:
@@ -2799,7 +2806,7 @@ components:
 
     Invoice:
       type: object
-      required: [id, invoiceNumber, status, issueDate, dueDate, lineItems, subtotal, vatPercent, vatAmount, total, createdAt]
+      required: [id, invoiceNumber, status, issueDate, dueDate, lineItems, subtotal, vatPercent, vatAmount, total, createdAt, contactId]
       properties:
         id:
           type: number
@@ -2808,6 +2815,8 @@ components:
         quoteId:
           type: ["integer", "null"]
         jobId:
+          type: ["integer", "null"]
+        contactId:
           type: ["integer", "null"]
         status:
           type: string
@@ -2843,6 +2852,8 @@ components:
         quoteId:
           type: integer
         jobId:
+          type: integer
+        contactId:
           type: integer
         issueDate:
           type: string
@@ -3117,7 +3128,7 @@ components:
 
     EmailSettings:
       type: object
-      required: [autoSend, forwardingAddress, resendConfigured]
+      required: [autoSend, forwardingAddress, resendConfigured, missingSettings, webhookConfigured, setupInstructions]
       properties:
         autoSend:
           type: boolean
@@ -3126,12 +3137,67 @@ components:
         resendConfigured:
           type: boolean
           description: True when RESEND_API_KEY is present and outbound delivery is active
+        missingSettings:
+          type: array
+          items: { type: string, enum: [RESEND_API_KEY, RESEND_FROM_EMAIL] }
+        webhookConfigured:
+          type: boolean
+          description: True when RESEND_WEBHOOK_SECRET is present for provider delivery events
+        setupInstructions:
+          type: string
 
     EmailSettingsInput:
       type: object
       properties:
         autoSend:
           type: boolean
+
+    InvoiceEmailSend:
+      type: object
+      required: [idempotencyKey, recipient, subject, message, attachmentName, attachmentBase64]
+      properties:
+        idempotencyKey: { type: string, minLength: 16, maxLength: 100 }
+        recipient: { type: string, format: email, maxLength: 320 }
+        subject: { type: string, minLength: 1, maxLength: 200 }
+        message: { type: string, minLength: 1, maxLength: 20000 }
+        attachmentName: { type: string, pattern: "^[a-zA-Z0-9._-]{1,120}\\.pdf$" }
+        attachmentBase64: { type: string, minLength: 1, maxLength: 12000000 }
+
+    QuoteEmailSend:
+      allOf:
+        - $ref: "#/components/schemas/InvoiceEmailSend"
+        - type: object
+          required: [revision, acceptanceUrl]
+          properties:
+            revision: { type: integer, minimum: 1 }
+            acceptanceUrl: { type: string, format: uri, minLength: 1, maxLength: 2048 }
+
+    EmailReplyApproval:
+      type: object
+      required: [idempotencyKey]
+      properties:
+        idempotencyKey: { type: string, minLength: 16, maxLength: 100 }
+
+    DocumentDeliveryAttempt:
+      type: object
+      required: [id, deliveryType, recipient, subject, attachmentName, status, error, providerMessageId, acceptedAt, deliveredAt, createdAt, updatedAt]
+      properties:
+        id: { type: integer }
+        deliveryType: { type: string, enum: [quote, invoice, email_reply] }
+        quoteId: { type: [integer, "null"] }
+        invoiceId: { type: [integer, "null"] }
+        emailThreadId: { type: [integer, "null"] }
+        quoteRevision: { type: [integer, "null"] }
+        recipient: { type: string, format: email }
+        subject: { type: string }
+        attachmentName: { type: [string, "null"] }
+        providerMessageId: { type: [string, "null"] }
+        status: { type: string, enum: [queued, sending, accepted, delivered, failed, unknown] }
+        error: { type: [string, "null"] }
+        acceptedAt: { type: [string, "null"], format: date-time }
+        deliveredAt: { type: [string, "null"], format: date-time }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
 
     # ── Dashboard ─────────────────────────────────────────────────────────────
     InvoiceStats:

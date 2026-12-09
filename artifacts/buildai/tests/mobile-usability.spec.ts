@@ -60,7 +60,7 @@ test.describe("responsive CREWON daily workflow", () => {
   test("mobile quick navigation exposes core daily screens with touch-sized links", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/sales");
-    for (const label of ["home", "jobs", "scheduler", "sales", "more"]) {
+    for (const label of ["home", "jobs", "scheduler", "customers", "more"]) {
       const link = page.getByTestId(`mobile-nav-${label}`);
       await expect(link).toBeVisible();
       expect((await link.boundingBox())?.height).toBeGreaterThanOrEqual(64);
@@ -112,7 +112,7 @@ test.describe("responsive CREWON daily workflow", () => {
 
     await page.getByTestId("button-view-month").click();
     const initialPeriod = await page.getByTestId("schedule-period").innerText();
-    const dayButton = page.getByRole("button", { name: new RegExp(`${new Date().getDate()} ${format(new Date(), "MMMM")}`) });
+    const dayButton = page.getByTestId(`month-day-${format(new Date(), "yyyy-MM-dd")}`);
     await dayButton.click();
     await expect(page.getByTestId("month-agenda-job-51")).toHaveAttribute("href", "/jobs/51");
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);

@@ -12,6 +12,7 @@ import {
   UpdateEmailThreadBody,
   UpdateEmailThreadResponse,
   ApproveEmailThreadResponse,
+  ApproveEmailThreadBody,
   DismissEmailThreadResponse,
   DeleteEmailThreadParams,
   GetEmailThreadParams,
@@ -24,7 +25,8 @@ import {
   CreateEmailThreadBody,
   CreateEmailThreadResponse,
 } from "@workspace/api-zod";
-import { sendEmailReply, draftAiReply } from "./email-threads-inbound";
+import { draftAiReply } from "./email-threads-inbound";
+import { createAndSendDeliveryAttempt, DeliveryConflictError, getResendReadiness, validateSingleEmail } from "../lib/document-delivery";
 
 const router = Router();
 
@@ -49,15 +51,19 @@ async function getOrCreateCompany() {
 
 router.get("/email-threads/settings", async (req, res): Promise<void> => {
   const company = await getOrCreateCompany();
+  const readiness = getResendReadiness();
   const inboundUrl = process.env.REPLIT_DEV_DOMAIN
     ? `https://${process.env.REPLIT_DEV_DOMAIN}/api/email-threads/inbound`
     : `/api/email-threads/inbound`;
 
   res.json(
     GetEmailSettingsResponse.parse({
-      autoSend: company.emailAutoSend,
+      autoSend: false,
       forwardingAddress: inboundUrl,
-      resendConfigured: Boolean(process.env.RESEND_API_KEY && process.env.RESEND_FROM_EMAIL),
+      resendConfigured: readiness.configured,
+      missingSettings: readiness.missing,
+      webhookConfigured: readiness.webhookConfigured,
+      setupInstructions: "In Replit Secrets, set RESEND_API_KEY, RESEND_FROM_EMAIL and RESEND_WEBHOOK_SECRET. Verify your sender domain in Resend, then configure the Resend delivery webhook to this app's inbound webhook URL.",
     })
   );
 });
@@ -68,23 +74,25 @@ router.patch("/email-threads/settings", async (req, res): Promise<void> => {
     res.status(400).json({ error: parsed.error.message });
     return;
   }
-  const company = await getOrCreateCompany();
-  if (parsed.data.autoSend !== undefined) {
-    await db
-      .update(companiesTable)
-      .set({ emailAutoSend: parsed.data.autoSend })
-      .where(eq(companiesTable.id, company.id));
+  if (parsed.data.autoSend === true) {
+    res.status(409).json({ error: "Automatic replies are disabled. Review and approve each reply before sending." });
+    return;
   }
-  const updated = await getOrCreateCompany();
+  const company = await getOrCreateCompany();
+  await db.update(companiesTable).set({ emailAutoSend: false }).where(eq(companiesTable.id, company.id));
+  const readiness = getResendReadiness();
   const inboundUrl = process.env.REPLIT_DEV_DOMAIN
     ? `https://${process.env.REPLIT_DEV_DOMAIN}/api/email-threads/inbound`
     : `/api/email-threads/inbound`;
 
   res.json(
     UpdateEmailSettingsResponse.parse({
-      autoSend: updated.emailAutoSend,
+      autoSend: false,
       forwardingAddress: inboundUrl,
-      resendConfigured: Boolean(process.env.RESEND_API_KEY && process.env.RESEND_FROM_EMAIL),
+      resendConfigured: readiness.configured,
+      missingSettings: readiness.missing,
+      webhookConfigured: readiness.webhookConfigured,
+      setupInstructions: "In Replit Secrets, set RESEND_API_KEY, RESEND_FROM_EMAIL and RESEND_WEBHOOK_SECRET. Verify your sender domain in Resend, then configure the Resend delivery webhook to this app's inbound webhook URL.",
     })
   );
 });
@@ -214,8 +222,9 @@ router.delete("/email-threads/:id", async (req, res): Promise<void> => {
 
 router.post("/email-threads/:id/approve", async (req, res): Promise<void> => {
   const params = ApproveEmailThreadParams.safeParse({ id: Number(req.params.id) });
-  if (!params.success) {
-    res.status(400).json({ error: "Invalid id" });
+  const body = ApproveEmailThreadBody.safeParse(req.body);
+  if (!params.success || !body.success) {
+    res.status(400).json({ error: body.success ? "Invalid id" : body.error.message });
     return;
   }
 
@@ -248,35 +257,40 @@ router.post("/email-threads/:id/approve", async (req, res): Promise<void> => {
   }
 
   const replyBody = claimed.editedReply ?? claimed.aiReply ?? "";
-
-  // Attempt provider delivery. On failure, roll back sending → pending so the
-  // user can retry. On success, finalize sending → sent.
-  const sent = await sendEmailReply(claimed.fromEmail, claimed.fromName, claimed.subject, replyBody);
-  if (!sent) {
-    await db
-      .update(emailThreadsTable)
-      .set({ status: "pending" })
-      .where(
-        and(
-          eq(emailThreadsTable.id, params.data.id),
-          eq(emailThreadsTable.status, "sending")
-        )
-      );
-    res.status(503).json({
-      error:
-        "Email delivery unavailable. Configure RESEND_API_KEY and RESEND_FROM_EMAIL " +
-        "to enable outbound sending. The reply draft has been preserved.",
-    });
+  if (!validateSingleEmail(claimed.fromEmail) || !replyBody.trim()) {
+    await db.update(emailThreadsTable).set({ status: "pending" }).where(eq(emailThreadsTable.id, claimed.id));
+    res.status(400).json({ error: "The reply needs one valid customer email address and a non-empty message." });
     return;
   }
-
-  const [updated] = await db
-    .update(emailThreadsTable)
-    .set({ status: "sent" })
-    .where(eq(emailThreadsTable.id, params.data.id))
-    .returning();
-
-  res.json(ApproveEmailThreadResponse.parse(mapThread(updated ?? claimed)));
+  const company = await getOrCreateCompany();
+  try {
+    const attempt = await createAndSendDeliveryAttempt({
+      deliveryType: "email_reply",
+      emailThreadId: claimed.id,
+      idempotencyKey: body.data.idempotencyKey,
+      recipient: claimed.fromEmail,
+      subject: claimed.subject.startsWith("Re:") ? claimed.subject : `Re: ${claimed.subject}`,
+      message: replyBody,
+      companyName: company.name,
+    });
+    await db.update(emailThreadsTable)
+      .set({ status: attempt.status === "accepted" ? "sent" : "pending" })
+      .where(eq(emailThreadsTable.id, claimed.id));
+    res.json(ApproveEmailThreadResponse.parse({
+      ...attempt,
+      createdAt: attempt.createdAt.toISOString(),
+      updatedAt: attempt.updatedAt.toISOString(),
+      acceptedAt: attempt.acceptedAt?.toISOString() ?? null,
+      deliveredAt: attempt.deliveredAt?.toISOString() ?? null,
+    }));
+  } catch (error) {
+    await db.update(emailThreadsTable).set({ status: "pending" }).where(eq(emailThreadsTable.id, claimed.id));
+    if (error instanceof DeliveryConflictError) {
+      res.status(409).json({ error: error.message });
+      return;
+    }
+    throw error;
+  }
 });
 
 router.post("/email-threads/:id/dismiss", async (req, res): Promise<void> => {

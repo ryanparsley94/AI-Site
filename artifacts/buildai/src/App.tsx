@@ -22,6 +22,7 @@ import Billing from '@/pages/billing';
 import BusinessSetup from '@/pages/business-setup';
 import Schedule from '@/pages/schedule';
 import Sales from '@/pages/sales';
+import FollowUps from '@/pages/follow-ups';
 import PublicQuotePage from '@/pages/public-quote';
 import { VoiceProvider } from '@/lib/voice-context';
 
@@ -74,6 +75,9 @@ function Router() {
       </Route>
       <Route path="/sales">
         <AppLayout><Sales /></AppLayout>
+      </Route>
+      <Route path="/follow-ups">
+        <AppLayout><FollowUps /></AppLayout>
       </Route>
       <Route path="/assistants">
         <AppLayout><Assistants /></AppLayout>

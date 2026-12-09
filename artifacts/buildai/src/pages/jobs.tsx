@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   useListJobs,
   useCreateJob,
@@ -8,6 +8,7 @@ import {
   useListQuotes,
   useUpdateQuote,
   useListInvoices,
+  useListContacts,
   JobInputStatus,
   JobUpdateStatus,
   getListQuotesQueryKey,
@@ -357,18 +358,38 @@ function JobEditDialog({
 
 export default function Jobs() {
   const { data: jobs = [], isLoading, isError, refetch } = useListJobs();
+  const { data: contacts = [] } = useListContacts();
   const createJob = useCreateJob();
   const updateJob = useUpdateJob();
   const queryClient = useQueryClient();
   const { toast } = useToast();
 
+  const requestedContactId = (() => {
+    const value = Number(new URLSearchParams(window.location.search).get("contactId"));
+    return Number.isSafeInteger(value) && value > 0 ? value : null;
+  })();
   const [isCreateOpen, setIsCreateOpen] = useState(() => new URLSearchParams(window.location.search).get("create") === "1");
+  const [selectedContactId, setSelectedContactId] = useState<number | null>(requestedContactId);
+  const [customerName, setCustomerName] = useState("");
+  const [customerPhone, setCustomerPhone] = useState("");
+  const [siteAddress, setSiteAddress] = useState("");
   const [editingId, setEditingId] = useState<number | null>(null);
   const [search, setSearch] = useState("");
   const closeCreate = () => {
     setIsCreateOpen(false);
+    setSelectedContactId(null);
+    setCustomerName("");
+    setCustomerPhone("");
+    setSiteAddress("");
     if (new URLSearchParams(window.location.search).has("create")) window.history.replaceState({}, "", window.location.pathname);
   };
+  const selectedContact = contacts.find((contact) => contact.id === selectedContactId);
+  useEffect(() => {
+    if (!isCreateOpen || !selectedContact) return;
+    setCustomerName(selectedContact.name);
+    setCustomerPhone(selectedContact.phone);
+    setSiteAddress(selectedContact.address ?? "");
+  }, [isCreateOpen, selectedContact]);
 
   const filteredJobs = jobs.filter(j =>
     j.title.toLowerCase().includes(search.toLowerCase()) ||
@@ -389,11 +410,12 @@ export default function Jobs() {
     createJob.mutate({
       data: {
         title: fd.get("title") as string,
-        contactName: fd.get("contactName") as string,
-        contactPhone: fd.get("contactPhone") as string,
+        contactName: customerName || fd.get("contactName") as string,
+        contactPhone: customerPhone || fd.get("contactPhone") as string,
+        ...(selectedContact?.id ? { contactId: selectedContact.id } : {}),
         assignedEngineer: (fd.get("assignedEngineer") as string).trim() || null,
         serviceType: fd.get("serviceType") as string,
-        address: fd.get("address") as string,
+        address: siteAddress || fd.get("address") as string,
         scheduledAt: fd.get("scheduledAt") as string || new Date().toISOString(),
         estimatedDuration: Number(fd.get("estimatedDuration")) || 60,
         estimatedValue: Number(fd.get("estimatedValue")) || 0,
@@ -437,6 +459,24 @@ export default function Jobs() {
               </DialogHeader>
               <form onSubmit={handleCreateJob} className="space-y-4 pt-4">
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <div className="space-y-2 sm:col-span-2">
+                    <Label htmlFor="job-contact-link">Customer record (optional)</Label>
+                    <select id="job-contact-link" className="h-11 w-full rounded-md border border-input bg-background px-3 text-sm"
+                      value={selectedContactId ?? ""}
+                      onChange={(event) => {
+                        const nextId = event.target.value ? Number(event.target.value) : null;
+                        setSelectedContactId(nextId);
+                        const next = contacts.find((contact) => contact.id === nextId);
+                        setCustomerName(next?.name ?? "");
+                        setCustomerPhone(next?.phone ?? "");
+                        setSiteAddress(next?.address ?? "");
+                      }}
+                      data-testid="select-job-contact">
+                      <option value="">No linked customer</option>
+                      {contacts.map((contact) => <option key={contact.id} value={contact.id}>{contact.name}{contact.email ? ` · ${contact.email}` : ""}</option>)}
+                    </select>
+                    {selectedContact && <p className="text-xs text-muted-foreground">Linked to {selectedContact.name}. Edit the site address below if this job is at a different location.</p>}
+                  </div>
                   <div className="space-y-2">
                     <Label htmlFor="title">Job Title</Label>
                     <Input id="title" name="title" required placeholder="e.g. Roof Inspection" />
@@ -455,11 +495,11 @@ export default function Jobs() {
                   </div>
                   <div className="space-y-2">
                     <Label htmlFor="contactName">Customer Name</Label>
-                    <Input id="contactName" name="contactName" required />
+                    <Input id="contactName" name="contactName" value={customerName} onChange={(event) => setCustomerName(event.target.value)} required />
                   </div>
                   <div className="space-y-2">
                     <Label htmlFor="contactPhone">Phone</Label>
-                    <Input id="contactPhone" name="contactPhone" required />
+                    <Input id="contactPhone" name="contactPhone" value={customerPhone} onChange={(event) => setCustomerPhone(event.target.value)} required />
                   </div>
                   <div className="space-y-2 sm:col-span-2">
                     <Label htmlFor="assignedEngineer">Assigned engineer</Label>
@@ -467,7 +507,7 @@ export default function Jobs() {
                   </div>
                   <div className="space-y-2 sm:col-span-2">
                     <Label htmlFor="address">Address</Label>
-                    <Input id="address" name="address" required />
+                    <Input id="address" name="address" value={siteAddress} onChange={(event) => setSiteAddress(event.target.value)} required />
                   </div>
                   <div className="space-y-2">
                     <Label htmlFor="scheduledAt">Date & Time</Label>

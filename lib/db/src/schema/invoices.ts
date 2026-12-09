@@ -7,6 +7,7 @@ export const invoicesTable = pgTable("invoices", {
   invoiceNumber: text("invoice_number").notNull().unique(),
   quoteId: integer("quote_id"),
   jobId: integer("job_id"),
+  contactId: integer("contact_id"),
   status: text("status").notNull().default("draft"),
   issueDate: text("issue_date").notNull(),
   dueDate: text("due_date").notNull(),
