@@ -92,7 +92,7 @@ function Metric({
       <p className={`mt-2 font-mono text-2xl font-semibold tracking-[-.04em] ${alert ? "text-amber-300" : "text-foreground"}`}>
         {value}
       </p>
-      <p className="mt-1 truncate text-xs text-muted-foreground">{meta}</p>
+      <p className="mt-1 text-sm leading-snug text-foreground/80">{meta}</p>
     </Link>
   );
 }
@@ -264,27 +264,20 @@ export default function Dashboard() {
     return items.slice(0, 8);
   }, [calls, overdueInvoices, sentQuotes, activePhoneAssistant, phoneReady, emailReady]);
 
-  const anyError =
-    companyQuery.isError ||
-    summaryQuery.isError ||
-    readinessQuery.isError ||
-    assistantsQuery.isError ||
-    callsQuery.isError ||
-    jobsQuery.isError ||
-    invoicesQuery.isError ||
-    quotesQuery.isError ||
-    tasksQuery.isError;
+  const failedQueries = [
+    { label: "Company", query: companyQuery },
+    { label: "Overview", query: summaryQuery },
+    { label: "Receptionist and email status", query: readinessQuery },
+    { label: "Assistants", query: assistantsQuery },
+    { label: "Call history", query: callsQuery },
+    { label: "Jobs", query: jobsQuery },
+    { label: "Invoices", query: invoicesQuery },
+    { label: "Quotes", query: quotesQuery },
+    { label: "Tasks", query: tasksQuery },
+  ].filter(({ query }) => query.isError);
 
-  const retryAll = () => {
-    void companyQuery.refetch();
-    void summaryQuery.refetch();
-    void readinessQuery.refetch();
-    void assistantsQuery.refetch();
-    void callsQuery.refetch();
-    void jobsQuery.refetch();
-    void invoicesQuery.refetch();
-    void quotesQuery.refetch();
-    void tasksQuery.refetch();
+  const retryFailed = () => {
+    for (const { query } of failedQueries) void query.refetch();
   };
 
   return (
@@ -337,37 +330,37 @@ export default function Dashboard() {
         <section className="-mt-px grid overflow-hidden border border-border bg-card/80 shadow-[0_18px_60px_rgba(0,0,0,.12)] sm:grid-cols-2 xl:grid-cols-4">
           <Metric
             label="Calls today"
-            value={summaryQuery.isLoading ? "—" : String(summary?.callsToday ?? 0)}
-            meta={summary?.missedCallsToday ? `${summary.missedCallsToday} missed` : "No missed calls recorded"}
+            value={summaryQuery.isSuccess && summary?.callsToday != null ? String(summary.callsToday) : "—"}
+            meta={summaryQuery.isError ? "Calls data unavailable" : !summaryQuery.isSuccess || summary?.missedCallsToday == null ? "Waiting for calls data" : summary.missedCallsToday ? `${summary.missedCallsToday} missed` : "No missed calls recorded"}
             href="/calls"
-            alert={Boolean(summary?.missedCallsToday)}
+            alert={summaryQuery.isSuccess && Boolean(summary?.missedCallsToday)}
           />
           <Metric
             label="Jobs today"
-            value={jobsQuery.isLoading ? "—" : String(todayJobs.length)}
-            meta={summary ? `${summary.jobsThisWeek} booked this week` : "Weekly total unavailable"}
+            value={jobsQuery.isSuccess ? String(todayJobs.length) : "—"}
+            meta={jobsQuery.isError ? "Jobs data unavailable" : !jobsQuery.isSuccess ? "Waiting for jobs data" : summaryQuery.isSuccess && summary?.jobsThisWeek != null ? `${summary.jobsThisWeek} booked this week` : "Weekly total unavailable"}
             href="/schedule"
           />
           <Metric
             label="Cash outstanding"
-            value={invoicesQuery.isLoading ? "—" : formatCurrency(outstanding)}
-            meta={overdueInvoices.length ? `${overdueInvoices.length} overdue invoice${overdueInvoices.length === 1 ? "" : "s"}` : "Nothing overdue"}
+            value={invoicesQuery.isSuccess ? formatCurrency(outstanding) : "—"}
+            meta={invoicesQuery.isError ? "Invoices data unavailable" : !invoicesQuery.isSuccess ? "Waiting for invoices data" : overdueInvoices.length ? `${overdueInvoices.length} overdue invoice${overdueInvoices.length === 1 ? "" : "s"}` : "Nothing overdue"}
             href="/invoices"
-            alert={overdueInvoices.length > 0}
+            alert={invoicesQuery.isSuccess && overdueInvoices.length > 0}
           />
           <Metric
             label="Quote pipeline"
-            value={quotesQuery.isLoading ? "—" : String(sentQuotes.length)}
-            meta={`${acceptedQuotes.length} accepted · ${quotes.length} total`}
+            value={quotesQuery.isSuccess ? String(sentQuotes.length) : "—"}
+            meta={quotesQuery.isError ? "Quotes data unavailable" : !quotesQuery.isSuccess ? "Waiting for quotes data" : `${acceptedQuotes.length} accepted · ${quotes.length} total`}
             href="/quotes"
           />
         </section>
 
-        {anyError && (
+        {failedQueries.length > 0 && (
           <div className="mt-4 flex flex-wrap items-center gap-2 border border-amber-400/25 bg-amber-400/5 px-4 py-3 text-xs text-muted-foreground">
             <CircleAlert size={15} className="text-amber-300" />
-            Some live data could not be loaded.
-            <button type="button" onClick={retryAll} className="font-semibold text-primary hover:underline">Retry now</button>
+            <span role="status" className="text-sm text-foreground">Could not load: {failedQueries.map(({ label }) => label).join(", ")}.</span>
+            <button type="button" onClick={retryFailed} disabled={failedQueries.some(({ query }) => query.isFetching)} className="min-h-11 rounded px-2 text-sm font-semibold text-primary hover:underline disabled:opacity-60">Retry failed sections</button>
           </div>
         )}
 
@@ -568,14 +561,14 @@ export default function Dashboard() {
                 <div className="flex items-end justify-between gap-4 border-b border-border/70 py-4">
                   <div>
                     <p className="text-xs text-muted-foreground">Outstanding</p>
-                    <p className="mt-1 font-mono text-xl font-semibold">{invoicesQuery.isLoading ? "—" : formatCurrency(outstanding)}</p>
+                    <p className="mt-1 font-mono text-xl font-semibold">{invoicesQuery.isSuccess ? formatCurrency(outstanding) : "—"}</p>
                   </div>
                   <ReceiptText size={18} className="text-primary" />
                 </div>
                 <div className="flex items-end justify-between gap-4 border-b border-border/70 py-4">
                   <div>
                     <p className="text-xs text-muted-foreground">Paid this month</p>
-                    <p className="mt-1 font-mono text-xl font-semibold">{summaryQuery.isLoading ? "—" : formatCurrency(summary?.invoiceStats?.paidThisMonth ?? 0)}</p>
+                    <p className="mt-1 font-mono text-xl font-semibold">{summaryQuery.isSuccess && summary?.invoiceStats?.paidThisMonth != null ? formatCurrency(summary.invoiceStats.paidThisMonth) : "—"}</p>
                   </div>
                   <Check size={18} className="text-primary" />
                 </div>
