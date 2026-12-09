@@ -382,6 +382,11 @@ export default function VoiceAssistant() {
           {result && (
             <div className="rounded-md bg-muted p-3 space-y-2 text-sm" data-testid="text-voice-response">
               <p>{result.spokenResponse}</p>
+              {result.navigateTo && /^\/jobs\/[1-9]\d*$/.test(result.navigateTo) && (
+                <button type="button" onClick={() => { setOpen(false); navigate(result.navigateTo!); }} className="min-h-11 rounded-md bg-primary px-3 text-sm font-semibold text-primary-foreground">
+                  Open job
+                </button>
+              )}
               {result.quoteDraft && result.quoteDraft.length > 0 && (
                 <div>
                   <ul className="list-disc pl-5">

@@ -42,6 +42,21 @@ export function resolveNamed<T extends { id: number }>(rows: T[], query: string,
   return matches.length === 1 ? matches[0] : undefined;
 }
 
+export function asksForNextJob(transcript: string): boolean {
+  const phrase = transcript.toLowerCase().replace(/[’‘]/g, "'").replace(/[?.!]+$/g, "").trim().replace(/\s+/g, " ");
+  return /^(?:what(?:'s| is) (?:my |our |the )?next (?:job|visit|appointment)|(?:show|tell) me (?:my |our |the )?next (?:job|visit|appointment)|(?:my |our |the )?next (?:job|visit|appointment))$/.test(phrase);
+}
+
+export function nextJobReply(job: Pick<Job, "id" | "title" | "scheduledAt"> | undefined, timeZone: string): ActionResult {
+  if (!job) return { action: "schedule", spokenResponse: "There are no upcoming jobs linked to this workspace. Check the schedule for any unassigned bookings." };
+  const when = new Intl.DateTimeFormat("en-GB", { timeZone, dateStyle: "full", timeStyle: "short" }).format(job.scheduledAt);
+  return {
+    action: "schedule",
+    spokenResponse: `The next job in the company schedule is ${job.title}, on ${when}.`,
+    navigateTo: `/jobs/${job.id}`,
+  };
+}
+
 export function localDay(date: Date, timeZone: string) {
   return new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(date);
 }

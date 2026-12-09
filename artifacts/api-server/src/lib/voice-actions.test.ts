@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
-import { executeVoiceAction, intentSchema, resolveNamed, localDay, type VoiceData } from "./voice-actions";
+import { asksForNextJob, nextJobReply, executeVoiceAction, intentSchema, resolveNamed, localDay, type VoiceData } from "./voice-actions";
 import { blankQuoteWorkflow } from "@workspace/api-zod";
 import { getVoicePublicBaseUrl, CANONICAL_VOICE_PUBLIC_BASE_URL } from "./voice-config";
 import { validTwilioRequest } from "./voice-security";
@@ -157,4 +157,22 @@ test("invalid quantities and model actions fail closed", () => {
 });
 test("failed API action propagates instead of reporting success", async () => {
   await assert.rejects(executeVoiceAction({ action: "send_invoice", job: "Smithson" }, data, async () => { throw new Error("Email unavailable"); }, "Europe/London", now), /Email unavailable/);
+});
+
+test("recognises an explicit next-job question without treating writes as agenda lookups", () => {
+  for (const phrase of ["What’s my next job?", "What is the next visit?", "Show me the next appointment.", "next job"]) {
+    assert.equal(asksForNextJob(phrase), true, phrase);
+  }
+  for (const phrase of ["Cancel my next job", "What’s my next job tomorrow?", "What’s my next job today?", "Move the next job"]) {
+    assert.equal(asksForNextJob(phrase), false, phrase);
+  }
+});
+
+test("reports the stored next visit in company time and links directly to the job", () => {
+  const result = nextJobReply({ id: 42, title: "Install sockets", scheduledAt: new Date("2027-06-15T08:00:00Z") }, "Europe/London");
+  assert.equal(result.action, "schedule");
+  assert.equal(result.navigateTo, "/jobs/42");
+  assert.match(result.spokenResponse, /Install sockets/);
+  assert.match(result.spokenResponse, /09:00/);
+  assert.equal(nextJobReply(undefined, "Europe/London").navigateTo, undefined);
 });
