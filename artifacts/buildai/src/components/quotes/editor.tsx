@@ -17,7 +17,7 @@ import { DetailsForm } from "./details-form";
 import { SectionsEditor } from "./sections-editor";
 import { TotalsPanel } from "./totals-panel";
 import { AiPricing } from "./ai-pricing";
-import { AiQuoteChat } from "./ai-quote-chat";
+import { AiQuoteChat, type AiQuoteProposal } from "./ai-quote-chat";
 import { CustomerPreview, TemplateControls, type PreviewTemplate } from "./customer-preview";
 import { downloadQuotePdf } from "./pdf";
 import { normalizeWorkflow, reviewIssues, safeCalc, statusLabel, storedTotal } from "./helpers";
@@ -84,14 +84,29 @@ export function QuoteEditor({ init, company, onBack, onOpen }: {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ instruction, revision: quote.revision }),
     });
-    const result = await response.json() as { workflow?: QuoteWorkflow; warnings?: string[]; priceReviewRequired?: boolean; error?: string };
-    if (!response.ok || !result.workflow) throw new Error(result.error || "Could not prepare an AI quote preview.");
-    return { workflow: result.workflow, warnings: result.warnings ?? [], priceReviewRequired: result.priceReviewRequired === true };
+    const result = await response.json().catch(() => null) as (Partial<AiQuoteProposal> & { error?: string }) | null;
+    if (!response.ok || !result?.workflow || typeof result.title !== "string" || !result.title.trim()) {
+      throw new Error(result?.error || "Could not prepare an AI quote preview. Try again.");
+    }
+    if (typeof result.revision !== "number" || result.revision !== quote.revision) throw new Error("Reload the quote before creating another preview.");
+    return {
+      title: result.title,
+      revision: result.revision,
+      workflow: result.workflow,
+      summary: result.summary,
+      warnings: result.warnings ?? [],
+      priceReviewRequired: result.priceReviewRequired === true,
+    };
   };
 
-  const acceptAiRevision = async (workflow: QuoteWorkflow) => {
-    if (!quote || locked) throw new Error("This quote is no longer editable. Reload it before applying the proposal.");
-    const updated = await update.mutateAsync({ id: quote.id, data: { workflow: workflow as never, materials: [], revision: quote.revision } });
+  const acceptAiRevision = async (proposal: AiQuoteProposal) => {
+    if (!editableSavedQuote || !quote || dirty || proposal.revision !== quote.revision) {
+      throw new Error("This quote has changed. Save or reload it, then request a fresh preview.");
+    }
+    const updated = await update.mutateAsync({
+      id: quote.id,
+      data: { title: proposal.title, workflow: proposal.workflow as never, materials: [], revision: proposal.revision },
+    });
     adopt(updated);
     refresh();
     await loadHistory(updated.id);
@@ -203,7 +218,7 @@ export function QuoteEditor({ init, company, onBack, onOpen }: {
               <SectionsEditor w={w} onChange={setW} calc={calc} />
               {!locked && <AiPricing w={w} onChange={setW} />}
               {editableSavedQuote && !dirty && (
-                <AiQuoteChat workflow={w} busy={busy} onPreview={requestAiPreview} onAccept={acceptAiRevision} />
+                <AiQuoteChat workflow={w} title={title} busy={busy} onPreview={requestAiPreview} onAccept={acceptAiRevision} />
               )}
               {editableSavedQuote && dirty && (
                 <p className="rounded-lg border border-amber-400/40 bg-amber-400/10 p-3 text-sm text-amber-100">

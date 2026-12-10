@@ -126,3 +126,41 @@ test("preview fits phone and desktop widths and remains available after toggling
   await page.getByTestId("button-toggle-live-preview").click();
   await expect(page.getByTestId("preview-totals")).toContainText("£156.00");
 });
+
+test("AI quote keeps a failed instruction and saves the previewed title and revision", async ({ page }) => {
+  await open(page);
+  const instruction = "Rename this to Kitchen socket installation";
+  let attempts = 0;
+  await page.route("**/api/quotes/701/ai-edit/preview", async route => {
+    expect(route.request().postDataJSON()).toEqual({ instruction, revision: 1 });
+    if (++attempts === 1) {
+      await route.fulfill({ status: 502, contentType: "text/html", body: "Gateway unavailable" });
+      return;
+    }
+    await route.fulfill({ json: {
+      title: "Kitchen socket installation", revision: 1, workflow, warnings: [],
+      summary: "Quote title updated.", priceReviewRequired: false,
+    } });
+  });
+  await page.route("**/api/quotes/701", async route => {
+    const saved = route.request().postDataJSON();
+    expect(route.request().method()).toBe("PATCH");
+    expect(saved).toMatchObject({ title: "Kitchen socket installation", revision: 1, workflow });
+    await route.fulfill({ json: {
+      id: 701, title: saved.title, revision: 2, workflow, status: "draft",
+      grandTotal: 156, materials: [], createdAt: company.createdAt,
+    } });
+  });
+  const input = page.getByTestId("input-ai-quote-instruction");
+  const preview = page.getByTestId("button-ai-quote-preview");
+  await input.fill(instruction);
+  await preview.click();
+  await expect(page.getByTestId("ai-quote-chat")).toContainText("Could not prepare an AI quote preview. Try again.");
+  await expect(input).toHaveValue(instruction);
+  await preview.click();
+  await expect(page.getByTestId("ai-quote-chat")).toContainText("Title: Kitchen socket installation");
+  await expect(page.getByTestId("input-quote-title")).toHaveValue("Socket installation");
+  await page.getByRole("button", { name: "Accept proposed quote changes" }).click();
+  await expect(page.getByTestId("input-quote-title")).toHaveValue("Kitchen socket installation");
+  await expect(page.getByTestId("ai-quote-chat")).toContainText("Changes accepted into the draft.");
+});
