@@ -9,6 +9,20 @@ import { attachRealtimePhone } from "./lib/realtime-phone";
 // fail due to missing columns or tables. All migration SQL must use
 // IF NOT EXISTS / IF EXISTS guards.
 const MIGRATIONS = [
+  // Invoice schema compatibility: additive only; do not run legacy quote ID conversions.
+  `CREATE TABLE IF NOT EXISTS invoices (
+    id serial PRIMARY KEY, invoice_number text NOT NULL UNIQUE,
+    quote_id integer, job_id integer, contact_id integer,
+    status text NOT NULL DEFAULT 'draft', issue_date text NOT NULL, due_date text NOT NULL,
+    line_items jsonb NOT NULL DEFAULT '[]'::jsonb,
+    subtotal numeric(12,2) NOT NULL DEFAULT 0, vat_percent numeric(5,2) NOT NULL DEFAULT 20,
+    vat_amount numeric(12,2) NOT NULL DEFAULT 0, total numeric(12,2) NOT NULL DEFAULT 0,
+    notes text, client_name text, external_id text, external_provider text,
+    created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now()
+  )`,
+  `ALTER TABLE invoices ADD COLUMN IF NOT EXISTS contact_id integer,
+    ADD COLUMN IF NOT EXISTS external_id text,
+    ADD COLUMN IF NOT EXISTS external_provider text`,
   `ALTER TABLE quotes
     ADD COLUMN IF NOT EXISTS acceptance_token_hash text,
     ADD COLUMN IF NOT EXISTS shared_at timestamptz,
