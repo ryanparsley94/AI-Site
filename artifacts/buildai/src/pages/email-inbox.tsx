@@ -8,7 +8,6 @@ import {
   useDismissEmailThread,
   useDeleteEmailThread,
   useGetEmailSettings,
-  useUpdateEmailSettings,
   useCreateEmailThread,
   ListEmailThreadsParams,
 } from "@workspace/api-client-react";
@@ -35,7 +34,6 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
-import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
 import {
@@ -214,21 +212,7 @@ const statusConfig = {
 
 function SettingsPanel({ onClose }: { onClose: () => void }) {
   const { data: settings, isLoading } = useGetEmailSettings();
-  const updateSettings = useUpdateEmailSettings();
   const { toast } = useToast();
-  const queryClient = useQueryClient();
-
-  const handleToggleAutoSend = (checked: boolean) => {
-    updateSettings.mutate(
-      { data: { autoSend: checked } },
-      {
-        onSuccess: () => {
-          queryClient.invalidateQueries({ queryKey: ["/api/email-threads/settings"] });
-          toast({ title: checked ? "Auto-send enabled" : "Auto-send disabled" });
-        },
-      }
-    );
-  };
 
   const handleCopy = () => {
     if (settings?.forwardingAddress) {
@@ -277,19 +261,9 @@ function SettingsPanel({ onClose }: { onClose: () => void }) {
             </div>
           )}
 
-          {/* Auto-send toggle */}
-          <div className="flex items-center justify-between py-3 border-b">
-            <div>
-              <Label className="text-sm font-medium">Auto-send replies</Label>
-              <p className="text-xs text-muted-foreground mt-0.5">
-                When on, the AI reply is sent immediately without approval
-              </p>
-            </div>
-            <Switch
-              checked={settings?.autoSend ?? false}
-              onCheckedChange={handleToggleAutoSend}
-              disabled={updateSettings.isPending}
-            />
+          <div className="border-b py-3 text-sm">
+            <p className="font-medium">Approval required</p>
+            <p className="mt-1 text-muted-foreground">The Email Responder drafts replies. Only Approve &amp; Send sends the saved reply.</p>
           </div>
 
           {/* Forwarding / webhook address */}
@@ -355,7 +329,7 @@ function EmailDetail({
   };
 
   const handleApprove = () => {
-    if (!thread) return;
+    if (!thread || !(thread.editedReply ?? thread.aiReply ?? "").trim()) return;
     approveThread.mutate(
       { id: thread.id },
       {
@@ -367,7 +341,7 @@ function EmailDetail({
         },
         onError: (err: unknown) => {
           const msg =
-            (err as { response?: { data?: { error?: string } } })?.response?.data?.error ??
+            (err as { data?: { error?: string } })?.data?.error ??
             "Failed to send reply. Set RESEND_API_KEY to enable outbound email.";
           toast({ title: "Delivery failed", description: msg, variant: "destructive" });
         },
@@ -510,7 +484,7 @@ function EmailDetail({
         <div className="p-4 border-t flex items-center gap-3 bg-background">
           <Button
             onClick={handleApprove}
-            disabled={approveThread.isPending}
+            disabled={approveThread.isPending || !displayReply?.trim()}
             className="gap-2"
           >
             <Send size={15} />

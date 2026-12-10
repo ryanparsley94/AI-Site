@@ -3,8 +3,8 @@
  * The public inbound webhook lives in email-threads-inbound.ts.
  */
 import { Router } from "express";
-import { and, eq, ne, notInArray, desc } from "drizzle-orm";
-import { db, emailThreadsTable, companiesTable } from "@workspace/db";
+import { and, eq, sql, notInArray, desc } from "drizzle-orm";
+import { db, emailThreadsTable } from "@workspace/db";
 import {
   ListEmailThreadsResponse,
   ListEmailThreadsQueryParams,
@@ -35,27 +35,16 @@ function mapThread(t: typeof emailThreadsTable.$inferSelect) {
   };
 }
 
-async function getOrCreateCompany() {
-  const rows = await db.select().from(companiesTable).limit(1);
-  if (rows.length > 0) return rows[0];
-  const [created] = await db
-    .insert(companiesTable)
-    .values({ name: "Parsley Electrical Ltd", phone: "", timezone: "Europe/London" })
-    .returning();
-  return created;
-}
-
 // ─── Settings ─────────────────────────────────────────────────────────────────
 
 router.get("/email-threads/settings", async (req, res): Promise<void> => {
-  const company = await getOrCreateCompany();
   const inboundUrl = process.env.REPLIT_DEV_DOMAIN
     ? `https://${process.env.REPLIT_DEV_DOMAIN}/api/email-threads/inbound`
     : `/api/email-threads/inbound`;
 
   res.json(
     GetEmailSettingsResponse.parse({
-      autoSend: company.emailAutoSend,
+      autoSend: false,
       forwardingAddress: inboundUrl,
       resendConfigured: Boolean(process.env.RESEND_API_KEY && process.env.RESEND_FROM_EMAIL),
     })
@@ -68,21 +57,17 @@ router.patch("/email-threads/settings", async (req, res): Promise<void> => {
     res.status(400).json({ error: parsed.error.message });
     return;
   }
-  const company = await getOrCreateCompany();
-  if (parsed.data.autoSend !== undefined) {
-    await db
-      .update(companiesTable)
-      .set({ emailAutoSend: parsed.data.autoSend })
-      .where(eq(companiesTable.id, company.id));
+  if (parsed.data.autoSend === true) {
+    res.status(409).json({ error: "Automatic replies are disabled. Review and approve each reply in the inbox." });
+    return;
   }
-  const updated = await getOrCreateCompany();
   const inboundUrl = process.env.REPLIT_DEV_DOMAIN
     ? `https://${process.env.REPLIT_DEV_DOMAIN}/api/email-threads/inbound`
     : `/api/email-threads/inbound`;
 
   res.json(
     UpdateEmailSettingsResponse.parse({
-      autoSend: updated.emailAutoSend,
+      autoSend: false,
       forwardingAddress: inboundUrl,
       resendConfigured: Boolean(process.env.RESEND_API_KEY && process.env.RESEND_FROM_EMAIL),
     })
@@ -229,7 +214,8 @@ router.post("/email-threads/:id/approve", async (req, res): Promise<void> => {
     .where(
       and(
         eq(emailThreadsTable.id, params.data.id),
-        eq(emailThreadsTable.status, "pending")
+        eq(emailThreadsTable.status, "pending"),
+        sql`coalesce(${emailThreadsTable.editedReply}, ${emailThreadsTable.aiReply}, '') ~ '[^[:space:]]'`
       )
     )
     .returning();
@@ -241,13 +227,21 @@ router.post("/email-threads/:id/approve", async (req, res): Promise<void> => {
       .where(eq(emailThreadsTable.id, params.data.id));
     if (!row) {
       res.status(404).json({ error: "Not found" });
+    } else if (row.status === "pending" && !(row.editedReply ?? row.aiReply ?? "").trim()) {
+      res.status(400).json({ error: "Write and save a reply before sending." });
     } else {
       res.status(409).json({ error: `Thread is already ${row.status}` });
     }
     return;
   }
 
-  const replyBody = claimed.editedReply ?? claimed.aiReply ?? "";
+  const replyBody = (claimed.editedReply ?? claimed.aiReply ?? "").trim();
+  if (!replyBody) {
+    await db.update(emailThreadsTable).set({ status: "pending" })
+      .where(and(eq(emailThreadsTable.id, claimed.id), eq(emailThreadsTable.status, "sending")));
+    res.status(400).json({ error: "Write and save a reply before sending." });
+    return;
+  }
 
   // Attempt provider delivery. On failure, roll back sending → pending so the
   // user can retry. On success, finalize sending → sent.
