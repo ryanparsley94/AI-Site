@@ -106,7 +106,7 @@
 
   /* Structure surfaces and disabled states */
   --muted: 200 27.2727% 17.2549%;
-  --muted-foreground: 215 16% 55%;
+  --muted-foreground: 215 20% 73%;
 
   --accent: 200 27.2727% 17.2549%;
   --accent-foreground: 160 23.0769% 97.4510%;
@@ -133,7 +133,7 @@
   --app-font-sans: "DM Sans", ui-sans-serif, system-ui, sans-serif;
   --app-font-serif: "Space Grotesk", ui-sans-serif, sans-serif;
   --app-font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
-  --radius: 0.4rem;
+  --radius: 0.75rem;
 }
 
 .job-workspace {
