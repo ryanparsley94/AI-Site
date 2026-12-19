@@ -152,6 +152,7 @@ export async function createAndSendDeliveryAttempt(input: DeliveryEmailInput) {
     .where(and(
       eq(documentDeliveryAttemptsTable.deliveryType, input.deliveryType),
       clause,
+      inArray(documentDeliveryAttemptsTable.status, ACTIVE_STATUSES),
       ...(input.quoteRevision === undefined ? [] : [eq(documentDeliveryAttemptsTable.quoteRevision, input.quoteRevision)]),
     ))
     .orderBy(documentDeliveryAttemptsTable.createdAt)

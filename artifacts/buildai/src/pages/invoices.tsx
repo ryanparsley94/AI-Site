@@ -17,6 +17,7 @@ import {
   Job,
   Contact,
 } from "@workspace/api-client-react";
+import { calculateManualInvoice } from "@workspace/api-zod";
 import { useQueryClient } from "@tanstack/react-query";
 import { format } from "date-fns";
 import {
@@ -144,17 +145,26 @@ function NewInvoiceDialog({
     setLines(lines.map((l, i) => i === idx ? { ...l, [field]: value } : l));
   };
 
-  const subtotal = lines.reduce((s, l) => s + l.quantity * l.unitPrice, 0);
-  const vatAmt = subtotal * (vatPercent / 100);
-  const total = subtotal + vatAmt;
+  const invoiceLines = lines.map(l => ({ name: l.description, quantity: l.quantity, unit: "each", unitPrice: l.unitPrice }));
+  // Remove only unused, unpriced rows; a priced row without a description must
+  // be corrected rather than silently included in totals but omitted from the PDF.
+  const enteredLines = invoiceLines.filter(l => l.name.trim() || l.unitPrice !== 0);
+  let amounts: ReturnType<typeof calculateManualInvoice> | null = null;
+  let calculationError = "";
+  try {
+    amounts = calculateManualInvoice(enteredLines, vatPercent);
+  } catch (error) {
+    calculationError = error instanceof Error ? error.message : "Invalid invoice amounts.";
+  }
+  const { subtotal, vatAmount: vatAmt, total } = amounts ?? { subtotal: 0, vatAmount: 0, total: 0 };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!clientName.trim()) {
       toast({ title: "Client name is required", variant: "destructive" }); return;
     }
-    if (subtotal === 0) {
-      toast({ title: "Add at least one line item with a value", variant: "destructive" }); return;
+    if (!amounts) {
+      toast({ title: calculationError, variant: "destructive" }); return;
     }
     createInvoice.mutate({
       data: {
@@ -163,15 +173,8 @@ function NewInvoiceDialog({
         ...(selectedContact?.id ? { contactId: selectedContact.id } : {}),
         issueDate,
         dueDate,
-        vatPercent,
         notes: notes || undefined,
-        lineItems: lines.filter(l => l.description.trim()).map(l => ({
-          name: l.description, quantity: l.quantity, unit: "each",
-          unitPrice: l.unitPrice, total: l.quantity * l.unitPrice,
-        })),
-        subtotal,
-        vatAmount: vatAmt,
-        total,
+        ...amounts,
       }
     }, {
       onSuccess: () => {
@@ -188,7 +191,7 @@ function NewInvoiceDialog({
         setIssueDate(today); setDueDate(due30);
         setLines([{ description: "", quantity: 1, unitPrice: 0 }]);
       },
-      onError: () => toast({ title: "Failed to create invoice", variant: "destructive" }),
+      onError: (error) => toast({ title: "Failed to create invoice", description: (error as { data?: { error?: string }; message?: string })?.data?.error || error.message, variant: "destructive" }),
     });
   };
 

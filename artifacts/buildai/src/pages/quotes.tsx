@@ -26,7 +26,7 @@ function callItems(ms: Extracted["materials"]) {
 export default function Quotes() {
   const [location] = useLocation();
   const quotesQ = useListQuotes(undefined, { query: { queryKey: getListQuotesQueryKey(), refetchInterval: 15000 } });
-  const { data: contacts = [] } = useListContacts();
+  const { data: contacts = [], isLoading: contactsLoading, isError: contactsError } = useListContacts();
   const { data: jobs = [] } = useListJobs();
   const { data: calls = [] } = useListCalls();
   const { data: company } = useGetCompany();
@@ -74,6 +74,10 @@ export default function Quotes() {
       open({ quote: null, workflow: { ...w, ...fromContact(c) }, title: "", contactId: c.id });
     } else if (kind === "job") {
       const j = jobs.find(x => x.id === id); if (!j) return;
+      if (j.contactId && (contactsLoading || contactsError)) {
+        toast({ title: contactsError ? "Customer records could not be loaded. Retry before creating this quote." : "Loading the linked customer. Try again in a moment.", variant: "destructive" });
+        return;
+      }
       const c = contacts.find(x => x.id === j.contactId);
       open({ quote: null, workflow: { ...w, ...fromJob(j, c) }, title: j.title, contactId: j.contactId ?? null, jobId: j.id });
     } else {
@@ -121,12 +125,13 @@ export default function Quotes() {
     const jobId = Number(p.get("jobId")), contactId = Number(p.get("contactId")), callId = Number(p.get("callId"));
     if (!jobId && !contactId && !callId) return;
     if (jobId && !jobs.some((job) => job.id === jobId)) return;
+    if (jobId && jobs.find(job => job.id === jobId)?.contactId && (contactsLoading || contactsError)) return;
     if (contactId && !contacts.some((contact) => contact.id === contactId)) return;
     if (callId && !calls.some((call) => call.id === callId)) return;
     launched.current = true;
     void start(jobId ? "job" : callId ? "call" : "contact", jobId || callId || contactId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [company, jobs, contacts, calls, location]);
+  }, [company, jobs, contacts, calls, location, contactsLoading, contactsError]);
 
   const openQuote = (q: Quote) => {
     if (q.workflow) { open({ quote: q, workflow: normalizeWorkflow(q.workflow as unknown as QuoteWorkflow), title: q.title, contactId: q.contactId, callId: q.callId, jobId: q.jobId }); return; }
