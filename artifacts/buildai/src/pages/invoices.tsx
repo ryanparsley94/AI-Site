@@ -6,8 +6,6 @@ import {
   useGetCompany,
   useCreateInvoice,
   useGetInvoice,
-  useGetQuote,
-  getGetQuoteQueryKey,
   useUpdateInvoice,
   useDeleteInvoice,
   useGetIntegrationStatus,
@@ -38,6 +36,7 @@ import { Separator } from "@/components/ui/separator";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { formatCurrency } from "@/lib/utils";
 import { downloadInvoicePDF } from "@/lib/invoice-pdf";
+import { useInvoiceDocumentContext } from "@/lib/use-invoice-document-context";
 import { getJobInvoicePrefill } from "@/lib/job-invoice-prefill";
 import { SendInvoiceDialog } from "@/components/invoices/send-invoice";
 import { DeliveryStatus } from "@/components/email/delivery-status";
@@ -379,9 +378,8 @@ function InvoiceDetail({
 }) {
   const { data: invoice, isLoading, refetch } = useGetInvoice(id);
   const companyQuery = useGetCompany();
-  const { data: linkedQuote } = useGetQuote(invoice?.quoteId ?? 0, {
-    query: { queryKey: getGetQuoteQueryKey(invoice?.quoteId ?? 0), enabled: Boolean(invoice?.quoteId) },
-  });
+  const document = useInvoiceDocumentContext(invoice);
+  const linkedQuote = document.quote;
   const quotePricesLocked = Boolean(linkedQuote?.workflow && linkedQuote.status === "accepted");
   const updateInvoice = useUpdateInvoice();
   const deleteInvoice = useDeleteInvoice();
@@ -648,13 +646,14 @@ function InvoiceDetail({
           variant="default"
           className="gap-2"
           data-testid="button-download-invoice-pdf"
-          disabled={pdfDownloading || companyQuery.isLoading}
+          disabled={pdfDownloading || companyQuery.isLoading || document.loading}
           onClick={async () => {
             setPdfDownloading(true);
             try {
               const result = await companyQuery.refetch();
               if (result.isError || !result.data) throw new Error("Company branding could not be loaded. Please try again.");
-              await downloadInvoicePDF(raw, result.data);
+              if (document.error) throw new Error("Linked customer, quote or job details could not be loaded. Retry before downloading.");
+              await downloadInvoicePDF(raw, result.data, document.context);
             } catch (error) {
               toast({ title: "Failed to generate PDF", description: error instanceof Error ? error.message : "Please try again.", variant: "destructive" });
             } finally {
