@@ -34,7 +34,7 @@ const attemptLabel: Record<string, string> = {
   unknown: "Unknown — check the provider before retrying",
 };
 
-export function SendQuoteDialog({ quote }: { quote: Quote }) {
+export function SendQuoteDialog({ quote, onLinkCreated }: { quote: Quote; onLinkCreated?: (revision: number) => void }) {
   const [open, setOpen] = useState(false);
   const [url, setUrl] = useState("");
   const [revision, setRevision] = useState<number | null>(null);
@@ -80,6 +80,14 @@ export function SendQuoteDialog({ quote }: { quote: Quote }) {
     createLink.mutate({ id: quote.id }, {
       onSuccess: async result => {
         try {
+          // The link endpoint returns the current stored revision. Never attach
+          // a previous revision's locally held PDF to a newer acceptance link.
+          if (typeof quote.revision !== "number" || result.revision !== quote.revision + 1) {
+            qc.invalidateQueries({ queryKey: getListQuotesQueryKey() });
+            toast({ title: "Quote changed", description: "Close and reopen the saved quote before preparing its PDF.", variant: "destructive" });
+            return;
+          }
+          onLinkCreated?.(result.revision);
           const responseUrl = `${window.location.origin}${apiBase()}${result.path}`;
           const workflow = normalizeWorkflow(quote.workflow as unknown as QuoteWorkflow);
           const bytes = await downloadQuotePdf({
@@ -141,7 +149,7 @@ export function SendQuoteDialog({ quote }: { quote: Quote }) {
         }
       },
       onError: (error: unknown) => {
-        const detail = (error as { response?: { data?: { error?: string } } }).response?.data?.error;
+        const detail = (error as { data?: { error?: string }; response?: { data?: { error?: string } } }).data?.error ?? (error as { response?: { data?: { error?: string } } }).response?.data?.error;
         toast({ title: "Quote was not sent", description: detail ?? "No delivery was confirmed. Check the quote and email setup.", variant: "destructive" });
         void attemptsQuery.refetch();
       },

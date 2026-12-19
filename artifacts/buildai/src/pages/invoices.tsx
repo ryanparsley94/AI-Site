@@ -18,6 +18,7 @@ import {
   Contact,
 } from "@workspace/api-client-react";
 import { useQueryClient } from "@tanstack/react-query";
+import { calculateInvoiceTotals, validateInvoiceLines } from "@workspace/api-zod";
 import { format } from "date-fns";
 import {
   Receipt, Trash2, CheckCircle, CheckCircle2, Send, Clock,
@@ -44,6 +45,10 @@ import { DeliveryStatus } from "@/components/email/delivery-status";
 // ── New Invoice dialog ────────────────────────────────────────────────────────
 
 type LineItem = { description: string; quantity: number; unitPrice: number };
+const invoiceError = (error: unknown, fallback: string) => {
+  const e = error as { data?: { error?: string }; message?: string };
+  return e?.data?.error || e?.message || fallback;
+};
 
 function NewInvoiceDialog({
   open,
@@ -54,6 +59,7 @@ function NewInvoiceDialog({
   contactsLoading,
   initialJobId,
   initialContactId,
+  onCreated,
 }: {
   open: boolean;
   onOpenChange: (v: boolean) => void;
@@ -63,6 +69,7 @@ function NewInvoiceDialog({
   contactsLoading: boolean;
   initialJobId: number | null;
   initialContactId: number | null;
+  onCreated: (id: number) => void;
 }) {
   const { toast } = useToast();
   const queryClient = useQueryClient();
@@ -144,18 +151,26 @@ function NewInvoiceDialog({
     setLines(lines.map((l, i) => i === idx ? { ...l, [field]: value } : l));
   };
 
-  const subtotal = lines.reduce((s, l) => s + l.quantity * l.unitPrice, 0);
-  const vatAmt = subtotal * (vatPercent / 100);
-  const total = subtotal + vatAmt;
+  const invoiceLines = lines.filter(l => l.description.trim() || l.unitPrice !== 0).map(l => ({
+    name: l.description, quantity: l.quantity, unit: "each", unitPrice: l.unitPrice,
+  }));
+  const previewTotals = (() => {
+    try { return calculateInvoiceTotals(invoiceLines, vatPercent); }
+    catch { return { subtotal: 0, vatAmount: 0, total: 0 }; }
+  })();
+  const { subtotal, vatAmount: vatAmt, total } = previewTotals;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!clientName.trim()) {
       toast({ title: "Client name is required", variant: "destructive" }); return;
     }
-    if (subtotal === 0) {
-      toast({ title: "Add at least one line item with a value", variant: "destructive" }); return;
+    if (selectedJobId !== null && (!selectedJob || contactsLoading || jobsLoading)) {
+      toast({ title: "Wait for the selected job and customer to load", variant: "destructive" }); return;
     }
+    let totals: ReturnType<typeof validateInvoiceLines>;
+    try { totals = validateInvoiceLines(invoiceLines, vatPercent); }
+    catch (error) { toast({ title: invoiceError(error, "Check the invoice lines"), variant: "destructive" }); return; }
     createInvoice.mutate({
       data: {
         clientName,
@@ -163,19 +178,13 @@ function NewInvoiceDialog({
         ...(selectedContact?.id ? { contactId: selectedContact.id } : {}),
         issueDate,
         dueDate,
-        vatPercent,
         notes: notes || undefined,
-        lineItems: lines.filter(l => l.description.trim()).map(l => ({
-          name: l.description, quantity: l.quantity, unit: "each",
-          unitPrice: l.unitPrice, total: l.quantity * l.unitPrice,
-        })),
-        subtotal,
-        vatAmount: vatAmt,
-        total,
+        ...totals,
       }
     }, {
-      onSuccess: () => {
+      onSuccess: invoice => {
         toast({ title: "Invoice created" });
+        onCreated(invoice.id);
         queryClient.invalidateQueries({ queryKey: getListInvoicesQueryKey() });
         if (selectedJobId !== null) {
           queryClient.invalidateQueries({ queryKey: getListInvoicesQueryKey({ jobId: selectedJobId }) });
@@ -188,7 +197,7 @@ function NewInvoiceDialog({
         setIssueDate(today); setDueDate(due30);
         setLines([{ description: "", quantity: 1, unitPrice: 0 }]);
       },
-      onError: () => toast({ title: "Failed to create invoice", variant: "destructive" }),
+      onError: error => toast({ title: "Failed to create invoice", description: invoiceError(error, "Please try again."), variant: "destructive" }),
     });
   };
 
@@ -330,7 +339,7 @@ function NewInvoiceDialog({
 
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>
-            <Button type="submit" disabled={createInvoice.isPending || (selectedJobId !== null && (jobsLoading || !selectedJob))} className="gap-2" data-testid="button-submit-invoice">
+            <Button type="submit" disabled={createInvoice.isPending || (selectedJobId !== null && (jobsLoading || contactsLoading || !selectedJob)) || (selectedContactId !== null && contactsLoading)} className="gap-2" data-testid="button-submit-invoice">
               <FilePlus className="h-4 w-4" />
               {createInvoice.isPending ? "Creating..." : "Create Invoice"}
             </Button>
@@ -374,7 +383,7 @@ function InvoiceDetail({
   id: number;
   onClose: () => void;
 }) {
-  const { data: invoice, isLoading, refetch } = useGetInvoice(id);
+  const { data: invoice, isLoading, isError, error: loadError, refetch } = useGetInvoice(id);
   const companyQuery = useGetCompany();
   const { data: linkedQuote } = useGetQuote(invoice?.quoteId ?? 0, {
     query: { queryKey: getGetQuoteQueryKey(invoice?.quoteId ?? 0), enabled: Boolean(invoice?.quoteId) },
@@ -391,6 +400,10 @@ function InvoiceDetail({
     name: string; quantity: number; unit: string; unitPrice: number; total: number;
   }>>(null);
 
+  if (isError) return <div className="space-y-3" role="alert">
+    <p>{invoiceError(loadError, "Could not load this invoice.")}</p>
+    <Button variant="outline" onClick={() => void refetch()}>Retry</Button>
+  </div>;
   if (isLoading || !invoice) {
     return (
       <div className="flex items-center justify-center h-48 text-muted-foreground">
@@ -434,24 +447,23 @@ function InvoiceDetail({
   };
 
   const saveChanges = () => {
-    const { subtotal, vatAmount, total } = recomputeTotals(lineItems);
+    let totals: ReturnType<typeof validateInvoiceLines> | undefined;
+    if (!quotePricesLocked && editLineItems !== null) {
+      try { totals = validateInvoiceLines(lineItems, invoice.vatPercent); }
+      catch (error) { toast({ title: invoiceError(error, "Check the invoice lines"), variant: "destructive" }); return; }
+    }
     updateInvoice.mutate({
       id,
-      data: {
-        lineItems,
-        notes: notes || undefined,
-        subtotal,
-        vatAmount,
-        total,
-        ...(quotePricesLocked ? { lineItems: undefined, subtotal: undefined, vatAmount: undefined, total: undefined } : {}),
-      }
+      data: { ...(editNotes !== null ? { notes } : {}), ...totals }
     }, {
       onSuccess: () => {
         setEditLineItems(null);
         setEditNotes(null);
         toast({ title: "Invoice updated" });
         queryClient.invalidateQueries({ queryKey: getListInvoicesQueryKey() });
-      }
+        void refetch();
+      },
+      onError: error => toast({ title: "Could not save invoice", description: invoiceError(error, "Please try again."), variant: "destructive" }),
     });
   };
 
@@ -676,7 +688,7 @@ function InvoiceDetail({
 // ── Main page ─────────────────────────────────────────────────────────────────
 
 export default function Invoices() {
-  const { data: invoices = [], isLoading } = useListInvoices();
+  const { data: invoices = [], isLoading, isError: invoicesError, error: listError, refetch: retryInvoices } = useListInvoices();
   const { data: jobs = [], isLoading: jobsLoading } = useListJobs();
   const { data: contacts = [], isLoading: contactsLoading } = useListContacts();
   const requestedJobId = (() => {
@@ -722,6 +734,7 @@ export default function Invoices() {
       contactsLoading={contactsLoading}
       initialJobId={prefillJobId}
       initialContactId={prefillContactId}
+      onCreated={setSelectedId}
     />
     <div className="flex-1 flex h-full bg-muted/30 overflow-hidden">
       {/* List panel */}
@@ -739,6 +752,11 @@ export default function Invoices() {
         <div className="flex-1 overflow-auto">
           {isLoading ? (
             <div className="text-center py-12 text-muted-foreground">Loading invoices...</div>
+          ) : invoicesError ? (
+            <div className="p-6 space-y-3" role="alert">
+              <p>{invoiceError(listError, "Could not load invoices.")}</p>
+              <Button variant="outline" onClick={() => void retryInvoices()}>Retry</Button>
+            </div>
           ) : sorted.length === 0 ? (
             <div className="text-center py-16 px-6">
               <Receipt className="h-12 w-12 text-muted-foreground/30 mx-auto mb-4" />
@@ -803,7 +821,7 @@ export default function Invoices() {
                 </CardTitle>
               </CardHeader>
               <CardContent className="pt-6">
-                <InvoiceDetail id={selectedId} onClose={() => setSelectedId(null)} />
+                <InvoiceDetail key={selectedId} id={selectedId} onClose={() => setSelectedId(null)} />
               </CardContent>
             </Card>
           </div>
