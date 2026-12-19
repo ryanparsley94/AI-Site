@@ -24,6 +24,8 @@ async function openInvoice(page: Page, branding: Partial<Company> = {}, record: 
     const json = path === "/api/company" ? { ...company, ...branding }
       : path === "/api/invoices" ? [record]
       : path === `/api/invoices/${record.id}` ? record
+      : path === "/api/jobs/42" ? { id: 42, title: "Fictional installation", address: "2 Example Site Road", contactId: 17 }
+      : path === "/api/contacts/17" ? { id: 17, name: "Fictional billing contact", address: "1 Example Billing Road", email: "fictional@example.invalid" }
       : path.includes("count") ? { count: 0 } : [];
     await route.fulfill({ json });
   });
@@ -106,4 +108,13 @@ test("unavailable logo gives an actionable error instead of silently omitting it
   await page.getByTestId("button-download-invoice-pdf").click();
   await expect(page.getByText("The company logo could not be loaded. Check the logo in Settings and try again.", { exact: true })).toBeVisible();
   await expect(page.getByTestId("button-download-invoice-pdf")).toBeEnabled();
+});
+
+
+test("linked invoice download includes the same billing and site context used by email", async ({ page }, testInfo) => {
+  await openInvoice(page, {}, { ...invoice, contactId: 17, jobId: 42 });
+  const text = await download(page, testInfo.outputPath("linked-invoice.pdf"));
+  for (const expected of ["Sample Customer", "1 Example Billing Road", "2 Example Site Road", "JOB-0042", "Fictional installation"]) {
+    expect(text).toContain(expected);
+  }
 });

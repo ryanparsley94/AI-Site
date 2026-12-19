@@ -30,7 +30,8 @@ export type EditorInit = {
 
 const errMsg = (e: unknown, fb: string) => {
   const x = e as { status?: number; data?: { error?: string }; message?: string };
-  if (x?.status === 409) return "This quote was changed elsewhere. Reload it before saving.";
+  if (x?.data?.error) return x.data.error;
+  if (x?.status === 409) return "This action conflicts with the saved quote or business state. Reload and try again.";
   return x?.data?.error || x?.message || fb;
 };
 

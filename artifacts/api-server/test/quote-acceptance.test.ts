@@ -708,3 +708,62 @@ test("Tradify customer and site imports preserve fictional customer association"
   assert.equal(site.postcode, "AB1 2EF");
   assert.equal(site.source, "tradify");
 });
+
+test("concurrent manual invoices have distinct final references and persisted canonical amounts", async () => {
+  const body = {
+    clientName: "Test customer", contactId: fictionalContactId,
+    issueDate: "2099-06-01", dueDate: "2099-06-30", vatPercent: 20,
+    lineItems: [{ name: "Fictional fitting", quantity: 1.5, unit: "each", unitPrice: 25.55, total: 1 }],
+    subtotal: 1, vatAmount: 0, total: 1,
+  };
+  const results = await Promise.all([request("/invoices", "POST", body), request("/invoices", "POST", body)]);
+  for (const result of results) if (result.status === 201) invoiceIds.push(result.body.id);
+  for (const result of results) {
+    assert.equal(result.status, 201, JSON.stringify(result.body));
+    assert.match(result.body.invoiceNumber, /^INV-\d+$/);
+    assert.equal(result.body.subtotal, 38.33);
+    assert.equal(result.body.vatAmount, 7.67);
+    assert.equal(result.body.total, 46);
+    const reopened = await request(`/invoices/${result.body.id}`);
+    assert.equal(reopened.status, 200);
+    assert.equal(reopened.body.total, 46);
+    assert.equal(reopened.body.lineItems[0].total, 38.33);
+    assert.equal(reopened.body.contactId, fictionalContactId);
+  }
+  assert.notEqual(results[0].body.invoiceNumber, results[1].body.invoiceNumber);
+  const invalid = await request("/invoices", "POST", {
+    ...body, lineItems: [{ ...body.lineItems[0], name: "" }],
+  });
+  assert.equal(invalid.status, 400);
+  assert.match(invalid.body.error, /description/i);
+});
+
+test("failed first email attempt cannot mask a later accepted attempt", async () => {
+  const quote = await create();
+  const input = {
+    deliveryType: "quote" as const, quoteId: quote.id, quoteRevision: quote.revision,
+    recipient: "fictional.customer@example.invalid", subject: "Fictional retry fixture",
+    message: "Fictional retry test only.", attachmentName: "quote-retry.pdf",
+    attachmentBase64: Buffer.from("%PDF-1.4 fictional fixture").toString("base64"),
+    companyName: "CREWON Fictional Fixture Company",
+  };
+  let calls = 0;
+  setDocumentEmailProviderForTests(async () => {
+    calls++;
+    return calls === 1 ? { status: "failed", error: "Fictional rejection" } :
+      { status: "accepted", providerMessageId: "fixture-retry-accepted" };
+  });
+  try {
+    const failed = await createAndSendDeliveryAttempt({ ...input, idempotencyKey: "fixture-retry-first-failed" });
+    assert.equal(failed.status, "failed");
+    const accepted = await createAndSendDeliveryAttempt({ ...input, idempotencyKey: "fixture-retry-second-accepted" });
+    assert.equal(accepted.status, "accepted");
+    await assert.rejects(
+      () => createAndSendDeliveryAttempt({ ...input, idempotencyKey: "fixture-retry-third-blocked" }),
+      DeliveryConflictError,
+    );
+    assert.equal(calls, 2);
+  } finally {
+    setDocumentEmailProviderForTests(null);
+  }
+});

@@ -6,8 +6,6 @@ import {
   useGetCompany,
   useCreateInvoice,
   useGetInvoice,
-  useGetQuote,
-  getGetQuoteQueryKey,
   useUpdateInvoice,
   useDeleteInvoice,
   useGetIntegrationStatus,
@@ -17,6 +15,7 @@ import {
   Job,
   Contact,
 } from "@workspace/api-client-react";
+import { calculateManualInvoice } from "@workspace/api-zod";
 import { useQueryClient } from "@tanstack/react-query";
 import { format } from "date-fns";
 import {
@@ -37,6 +36,7 @@ import { Separator } from "@/components/ui/separator";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { formatCurrency } from "@/lib/utils";
 import { downloadInvoicePDF } from "@/lib/invoice-pdf";
+import { useInvoiceDocumentContext } from "@/lib/use-invoice-document-context";
 import { getJobInvoicePrefill } from "@/lib/job-invoice-prefill";
 import { SendInvoiceDialog } from "@/components/invoices/send-invoice";
 import { DeliveryStatus } from "@/components/email/delivery-status";
@@ -144,17 +144,26 @@ function NewInvoiceDialog({
     setLines(lines.map((l, i) => i === idx ? { ...l, [field]: value } : l));
   };
 
-  const subtotal = lines.reduce((s, l) => s + l.quantity * l.unitPrice, 0);
-  const vatAmt = subtotal * (vatPercent / 100);
-  const total = subtotal + vatAmt;
+  const invoiceLines = lines.map(l => ({ name: l.description, quantity: l.quantity, unit: "each", unitPrice: l.unitPrice }));
+  // Remove only unused, unpriced rows; a priced row without a description must
+  // be corrected rather than silently included in totals but omitted from the PDF.
+  const enteredLines = invoiceLines.filter(l => l.name.trim() || l.unitPrice !== 0);
+  let amounts: ReturnType<typeof calculateManualInvoice> | null = null;
+  let calculationError = "";
+  try {
+    amounts = calculateManualInvoice(enteredLines, vatPercent);
+  } catch (error) {
+    calculationError = error instanceof Error ? error.message : "Invalid invoice amounts.";
+  }
+  const { subtotal, vatAmount: vatAmt, total } = amounts ?? { subtotal: 0, vatAmount: 0, total: 0 };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!clientName.trim()) {
       toast({ title: "Client name is required", variant: "destructive" }); return;
     }
-    if (subtotal === 0) {
-      toast({ title: "Add at least one line item with a value", variant: "destructive" }); return;
+    if (!amounts) {
+      toast({ title: calculationError, variant: "destructive" }); return;
     }
     createInvoice.mutate({
       data: {
@@ -163,15 +172,8 @@ function NewInvoiceDialog({
         ...(selectedContact?.id ? { contactId: selectedContact.id } : {}),
         issueDate,
         dueDate,
-        vatPercent,
         notes: notes || undefined,
-        lineItems: lines.filter(l => l.description.trim()).map(l => ({
-          name: l.description, quantity: l.quantity, unit: "each",
-          unitPrice: l.unitPrice, total: l.quantity * l.unitPrice,
-        })),
-        subtotal,
-        vatAmount: vatAmt,
-        total,
+        ...amounts,
       }
     }, {
       onSuccess: () => {
@@ -188,7 +190,7 @@ function NewInvoiceDialog({
         setIssueDate(today); setDueDate(due30);
         setLines([{ description: "", quantity: 1, unitPrice: 0 }]);
       },
-      onError: () => toast({ title: "Failed to create invoice", variant: "destructive" }),
+      onError: (error) => toast({ title: "Failed to create invoice", description: (error as { data?: { error?: string }; message?: string })?.data?.error || error.message, variant: "destructive" }),
     });
   };
 
@@ -376,9 +378,8 @@ function InvoiceDetail({
 }) {
   const { data: invoice, isLoading, refetch } = useGetInvoice(id);
   const companyQuery = useGetCompany();
-  const { data: linkedQuote } = useGetQuote(invoice?.quoteId ?? 0, {
-    query: { queryKey: getGetQuoteQueryKey(invoice?.quoteId ?? 0), enabled: Boolean(invoice?.quoteId) },
-  });
+  const document = useInvoiceDocumentContext(invoice);
+  const linkedQuote = document.quote;
   const quotePricesLocked = Boolean(linkedQuote?.workflow && linkedQuote.status === "accepted");
   const updateInvoice = useUpdateInvoice();
   const deleteInvoice = useDeleteInvoice();
@@ -645,13 +646,14 @@ function InvoiceDetail({
           variant="default"
           className="gap-2"
           data-testid="button-download-invoice-pdf"
-          disabled={pdfDownloading || companyQuery.isLoading}
+          disabled={pdfDownloading || companyQuery.isLoading || document.loading}
           onClick={async () => {
             setPdfDownloading(true);
             try {
               const result = await companyQuery.refetch();
               if (result.isError || !result.data) throw new Error("Company branding could not be loaded. Please try again.");
-              await downloadInvoicePDF(raw, result.data);
+              if (document.error) throw new Error("Linked customer, quote or job details could not be loaded. Retry before downloading.");
+              await downloadInvoicePDF(raw, result.data, document.context);
             } catch (error) {
               toast({ title: "Failed to generate PDF", description: error instanceof Error ? error.message : "Please try again.", variant: "destructive" });
             } finally {

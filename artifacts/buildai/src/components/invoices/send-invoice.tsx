@@ -1,17 +1,11 @@
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
-  getGetJobQueryKey,
   getGetInvoiceQueryKey,
-  getGetContactQueryKey,
-  getGetQuoteQueryKey,
   getListDocumentDeliveryAttemptsQueryKey,
   getListInvoicesQueryKey,
   useGetCompany,
-  useGetContact,
   useGetEmailSettings,
-  useGetJob,
-  useGetQuote,
   useListDocumentDeliveryAttempts,
   useSendInvoice,
   type Invoice,
@@ -23,6 +17,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
 import { downloadInvoicePDF } from "@/lib/invoice-pdf";
+import { useInvoiceDocumentContext } from "@/lib/use-invoice-document-context";
 import { openPdfPreview, pdfBytesToBase64 } from "@/lib/email-pdf";
 import { formatCurrency } from "@/lib/utils";
 
@@ -45,15 +40,8 @@ export function SendInvoiceDialog({ invoice }: { invoice: Invoice }) {
   const [preparing, setPreparing] = useState(false);
   const queryClient = useQueryClient();
   const { toast } = useToast();
-  const quoteQuery = useGetQuote(invoice.quoteId ?? 0, {
-    query: { queryKey: getGetQuoteQueryKey(invoice.quoteId ?? 0), enabled: Boolean(invoice.quoteId) },
-  });
-  const jobId = invoice.jobId ?? quoteQuery.data?.jobId ?? 0;
-  const jobQuery = useGetJob(jobId, { query: { queryKey: getGetJobQueryKey(jobId), enabled: Boolean(jobId) } });
-  const contactId = invoice.contactId ?? jobQuery.data?.contactId ?? quoteQuery.data?.contactId ?? 0;
-  const contactQuery = useGetContact(contactId, {
-    query: { queryKey: getGetContactQueryKey(contactId), enabled: Boolean(contactId) },
-  });
+  const document = useInvoiceDocumentContext(invoice);
+  const { contact, contactId, job } = document;
   const companyQuery = useGetCompany();
   const emailSettings = useGetEmailSettings();
   const sendInvoice = useSendInvoice();
@@ -61,7 +49,6 @@ export function SendInvoiceDialog({ invoice }: { invoice: Invoice }) {
     { deliveryType: "invoice", recordId: invoice.id },
     { query: { queryKey: getListDocumentDeliveryAttemptsQueryKey({ deliveryType: "invoice", recordId: invoice.id }), enabled: open } },
   );
-  const contact = contactQuery.data;
   const readiness = emailSettings.data;
   const latestAttempt = attemptsQuery.data?.[attemptsQuery.data.length - 1];
   const blockedByUnresolvedAttempt = attemptsQuery.data?.some(a => ["queued", "sending", "accepted", "delivered", "unknown"].includes(a.status)) ?? false;
@@ -71,21 +58,16 @@ export function SendInvoiceDialog({ invoice }: { invoice: Invoice }) {
     setPdfName("");
     setRecipient(contact?.email ?? "");
     setSubject(`Invoice ${invoice.invoiceNumber}`);
-    setMessage(`Hello ${contact?.name ?? invoice.clientName ?? "there"},\n\nPlease find attached invoice ${invoice.invoiceNumber}${jobQuery.data ? ` for ${jobQuery.data.title}` : ""}.\nPayment due: ${invoice.dueDate}\nTotal due: ${formatCurrency(invoice.total)}\n\nThank you for your business.`);
+    setMessage(`Hello ${contact?.name ?? invoice.clientName ?? "there"},\n\nPlease find attached invoice ${invoice.invoiceNumber}${job ? ` for ${job.title}` : ""}.\nPayment due: ${invoice.dueDate}\nTotal due: ${formatCurrency(invoice.total)}\n\nThank you for your business.`);
     setOpen(true);
   };
 
   const preparePdf = async () => {
-    if (!companyQuery.data || !contact?.email || invoice.status !== "draft") return;
+    if (!companyQuery.data || !contact?.email || invoice.status !== "draft" || document.loading || document.error) return;
     setPreparing(true);
     try {
       const filename = `invoice-${invoice.invoiceNumber.replace(/\s+/g, "-").toLowerCase()}.pdf`;
-      const bytes = await downloadInvoicePDF(invoice, companyQuery.data, {
-        customerName: contact.name,
-        billingAddress: contact.address,
-        siteAddress: jobQuery.data?.address,
-        jobReference: jobQuery.data ? `JOB-${String(jobQuery.data.id).padStart(4, "0")} · ${jobQuery.data.title}` : undefined,
-      }, false);
+      const bytes = await downloadInvoicePDF(invoice, companyQuery.data, document.context, false);
       setPdf(bytes);
       setPdfName(filename);
       setRecipient(contact.email);
@@ -118,7 +100,7 @@ export function SendInvoiceDialog({ invoice }: { invoice: Invoice }) {
         else toast({ title: "Email was not accepted", description: attempt.error ?? "Check the email setup and retry.", variant: "destructive" });
       },
       onError: (error: unknown) => {
-        const detail = (error as { response?: { data?: { error?: string } } }).response?.data?.error;
+        const detail = (error as { data?: { error?: string }; message?: string })?.data?.error;
         toast({ title: "Invoice was not sent", description: detail ?? "No delivery was confirmed. Check the invoice and email setup.", variant: "destructive" });
         void attemptsQuery.refetch();
       },
@@ -126,7 +108,7 @@ export function SendInvoiceDialog({ invoice }: { invoice: Invoice }) {
   };
 
   const missing = readiness?.missingSettings ?? ["RESEND_API_KEY", "RESEND_FROM_EMAIL"];
-  const canPrepare = Boolean(readiness?.resendConfigured && companyQuery.data && contact?.email && invoice.status === "draft" && !blockedByUnresolvedAttempt);
+  const canPrepare = Boolean(!document.loading && !document.error && readiness?.resendConfigured && companyQuery.data && contact?.email && invoice.status === "draft" && !blockedByUnresolvedAttempt);
 
   return (
     <>
@@ -144,6 +126,7 @@ export function SendInvoiceDialog({ invoice }: { invoice: Invoice }) {
             <p className="mt-1 text-muted-foreground">In Replit Secrets, add {missing.map((name, index) => <span key={name}><code>{name}</code>{index < missing.length - 1 ? " and " : ""}</span>)}. Verify the sender domain in Resend before sending.</p>
           </div>}
           {readiness?.resendConfigured && !readiness.webhookConfigured && <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm" role="status">Sending is available, but delivery receipts need <code>RESEND_WEBHOOK_SECRET</code> and a configured Resend delivery webhook.</p>}
+          {document.error && <p className="rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-sm">Linked customer, quote or job details could not be loaded. Retry before preparing an email.</p>}
           {!contactId && <p className="rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-sm">This invoice has no linked customer contact. Link it to the correct job/customer before sending; CREWON will not guess from the name.</p>}
           {contactId > 0 && !contact?.email && <p className="rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-sm">No email is recorded on the linked customer. Add a verified contact email first.</p>}
           {blockedByUnresolvedAttempt && <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm">A previous invoice email is queued, accepted, delivered, or uncertain. Check its status before sending again.</p>}

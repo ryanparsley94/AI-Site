@@ -1,9 +1,11 @@
 import { Router } from "express";
+import { randomUUID } from "node:crypto";
 import { and, eq, desc } from "drizzle-orm";
 import { db, invoicesTable, quotesTable, jobsTable, contactsTable } from "@workspace/db";
 import { acceptedQuoteToInvoice, QuoteError } from "../lib/quote-workflow";
 import { requireSingleCompanyPilot } from "../lib/single-company-pilot";
 import {
+  calculateManualInvoice,
   ListInvoicesResponse,
   CreateInvoiceBody,
   CreateInvoiceResponse,
@@ -44,7 +46,7 @@ router.post("/invoices", async (req, res): Promise<void> => {
     res.status(400).json({ error: parsed.error.message });
     return;
   }
-  const { subtotal, vatPercent, vatAmount, total, lineItems, ...rest } = parsed.data;
+  const { subtotal: _subtotal, vatPercent, vatAmount: _vatAmount, total: _total, lineItems, ...rest } = parsed.data;
   const companyId = res.locals.pilotCompanyId as number;
   let contactId = rest.contactId ?? null;
   const [linkedJob] = rest.jobId ? await db.select().from(jobsTable).where(and(
@@ -96,28 +98,34 @@ router.post("/invoices", async (req, res): Promise<void> => {
     if (!contact) { res.status(404).json({ error: "The linked customer was not found in this business." }); return; }
   }
 
-  // Step 1: insert with a temporary placeholder invoice number
-  const [draft] = await db
-    .insert(invoicesTable)
-    .values({
+  // Recalculate manual invoices from the actual persisted line items; never
+  // trust a caller's independent subtotal or tax values.
+  let amounts: ReturnType<typeof calculateManualInvoice>;
+  try {
+    amounts = calculateManualInvoice(lineItems, vatPercent);
+  } catch (error) {
+    res.status(400).json({ error: error instanceof Error ? error.message : "Invalid invoice amounts." });
+    return;
+  }
+  // A unique temporary number avoids collisions, and the transaction ensures
+  // a failed final update cannot leave a PENDING invoice behind.
+  const row = await db.transaction(async tx => {
+    const [draft] = await tx.insert(invoicesTable).values({
       ...rest,
       contactId,
-      invoiceNumber: "PENDING",
-      lineItems: lineItems ?? [],
-      subtotal: String(subtotal ?? 0),
-      vatPercent: String(vatPercent ?? 20),
-      vatAmount: String(vatAmount ?? 0),
-      total: String(total ?? 0),
-    })
-    .returning();
-
-  // Step 2: update with the final invoice number derived from the PK (race-free)
-  const invoiceNumber = `INV-${String(draft.id).padStart(4, "0")}`;
-  const [row] = await db
-    .update(invoicesTable)
-    .set({ invoiceNumber })
-    .where(eq(invoicesTable.id, draft.id))
-    .returning();
+      invoiceNumber: `PENDING-${randomUUID()}`,
+      lineItems: amounts.lineItems,
+      subtotal: amounts.subtotal.toFixed(2),
+      vatPercent: amounts.vatPercent.toFixed(2),
+      vatAmount: amounts.vatAmount.toFixed(2),
+      total: amounts.total.toFixed(2),
+    }).returning();
+    const [numbered] = await tx.update(invoicesTable)
+      .set({ invoiceNumber: `INV-${String(draft.id).padStart(4, "0")}` })
+      .where(eq(invoicesTable.id, draft.id))
+      .returning();
+    return numbered;
+  });
 
   res.status(201).json(CreateInvoiceResponse.parse(mapInvoice(row)));
 });
