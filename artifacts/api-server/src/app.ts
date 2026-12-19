@@ -4,6 +4,8 @@ import cookieParser from "cookie-parser";
 import pinoHttp from "pino-http";
 import router from "./routes";
 import { logger } from "./lib/logger";
+import { adminOnly } from "./lib/adminAuth";
+import { installDocumentSendJson } from "./lib/document-send-json";
 
 // Extend Request type to carry the raw body buffer for webhook signature verification
 declare global {
@@ -49,6 +51,7 @@ app.use(cors((req, callback) => {
   callback(null, { origin: allowed ? origin : false, credentials: allowed });
 }));
 app.use(cookieParser());
+installDocumentSendJson(app, adminOnly);
 // Voice uploads are transient, authenticated and bounded separately from ordinary JSON.
 app.use("/api/voice", express.json({ limit: "15mb" }));
 

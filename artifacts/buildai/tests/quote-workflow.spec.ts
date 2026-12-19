@@ -277,3 +277,33 @@ test("accepted-quote invoices show penny-rounded saved lines and cannot be repri
   await expect(page.locator("table tbody tr input")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Add line" })).toHaveCount(0);
 });
+
+
+test("reviewed quote exposes send from its editor without sending on open", async ({ page }) => {
+  const api = await installApi(page, [{ ...draftRecord(811, blankQuoteWorkflow(), "Review fixture"), status: "reviewed" }]);
+  await page.goto("/quotes");
+  await page.getByTestId("button-open-811").click();
+  await expect(page.getByTestId("quote-editor")).toBeVisible();
+  await page.getByTestId("button-send-quote-811").click();
+  await expect(page.getByRole("dialog", { name: "Review quote email" })).toBeVisible();
+  expect(api.writes()).toBe(0);
+});
+
+test("quote launched from a job waits for its linked customer details", async ({ page }) => {
+  await installApi(page);
+  await page.route("**/api/jobs", route => route.fulfill({ json: [{ id: 432, title: "Fixture socket work", description: "Replace a socket", address: "1 Test Site", contactId: 543, contactName: "Old cached name", contactPhone: "0000" }] }));
+  let releaseContacts!: () => void;
+  const gate = new Promise<void>(resolve => { releaseContacts = resolve; });
+  await page.route("**/api/contacts", async route => {
+    await gate;
+    await route.fulfill({ json: [{ id: 543, name: "Fixture Customer", phone: "01234567890", email: "fixture@example.test", address: "2 Test Billing" }] });
+  });
+  await page.goto("/quotes?jobId=432");
+  await expect(page.getByTestId("button-new-quote")).toBeVisible();
+  await expect(page.getByTestId("quote-editor")).toHaveCount(0);
+  releaseContacts();
+  await expect(page.getByTestId("input-customer-name")).toHaveValue("Fixture Customer");
+  await expect(page.getByTestId("input-customer-email")).toHaveValue("fixture@example.test");
+  await expect(page.getByTestId("input-billing-address")).toHaveValue("2 Test Billing");
+  await expect(page.getByTestId("input-site-address")).toHaveValue("1 Test Site");
+});

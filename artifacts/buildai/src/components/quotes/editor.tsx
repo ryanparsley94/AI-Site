@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
+import { useLocation } from "wouter";
+import { SendQuoteDialog } from "./send-quote";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   useCreateQuote, useUpdateQuote, useDuplicateQuote, useConvertQuoteToInvoice, useConvertQuoteToJob,
@@ -30,7 +32,7 @@ export type EditorInit = {
 
 const errMsg = (e: unknown, fb: string) => {
   const x = e as { status?: number; data?: { error?: string }; message?: string };
-  if (x?.status === 409) return "This quote was changed elsewhere. Reload it before saving.";
+  if (x?.status === 409 && !x.data?.error) return "The quote action conflicts with the saved record. Reload it and try again.";
   return x?.data?.error || x?.message || fb;
 };
 
@@ -38,6 +40,7 @@ export function QuoteEditor({ init, company, onBack, onOpen }: {
   init: EditorInit; company?: Company | null; onBack: () => void; onOpen: (q: Quote) => void;
 }) {
   const qc = useQueryClient();
+  const [, navigate] = useLocation();
   const { toast } = useToast();
   const [quote, setQuote] = useState<Quote | null>(init.quote);
   const [w, setW] = useState<QuoteWorkflow>(init.workflow);
@@ -162,7 +165,7 @@ export function QuoteEditor({ init, company, onBack, onOpen }: {
   };
   const makeInvoice = () => {
     if (!quote) return;
-    toInvoice.mutate({ id: quote.id }, { onSuccess: () => { refresh(true); toast({ title: "Invoice created from this quote" }); }, onError: e => toast({ title: errMsg(e, "Could not create invoice"), variant: "destructive" }) });
+    toInvoice.mutate({ id: quote.id }, { onSuccess: invoice => { refresh(true); toast({ title: "Invoice ready from this quote" }); navigate(`/invoices?invoiceId=${invoice.id}`); }, onError: e => toast({ title: errMsg(e, "Could not create invoice"), variant: "destructive" }) });
   };
   const makeJob = () => {
     if (!quote) return;
@@ -275,6 +278,7 @@ export function QuoteEditor({ init, company, onBack, onOpen }: {
           {!locked && <Button className="h-11" onClick={() => save(false)} disabled={busy || (!dirty && !!quote)} data-testid="button-save-quote"><Save className="mr-1.5 h-4 w-4" />Save draft</Button>}
           {!locked && <Button variant="outline" className="h-11" onClick={() => save(true)} disabled={busy || issues.length > 0} data-testid="button-mark-reviewed"><CheckCircle2 className="mr-1.5 h-4 w-4" />Mark reviewed</Button>}
           {!locked && <Button variant="outline" className="h-11" onClick={accept} disabled={busy || !quote || dirty || status !== "reviewed"} data-testid="button-accept-quote">Accept</Button>}
+          {quote && !dirty && status === "reviewed" && <SendQuoteDialog quote={quote} onLinkCreated={revision => setQuote(current => current?.id === quote.id && current.revision === quote.revision ? { ...current, revision, sharedAt: new Date().toISOString() } : current)} />}
           <Button variant="outline" className="h-11" onClick={pdf} disabled={!calc} data-testid="button-download-pdf"><Download className="mr-1.5 h-4 w-4" />PDF{effective === "draft" ? " (draft)" : ""}</Button>
           {quote && <Button variant="outline" className="h-11" onClick={duplicate} disabled={busy} data-testid="button-duplicate-quote"><Copy className="mr-1.5 h-4 w-4" />Duplicate</Button>}
           {locked && <Button variant="outline" className="h-11" onClick={() => setJobOpen(true)} disabled={busy} data-testid="button-convert-job"><CalendarPlus className="mr-1.5 h-4 w-4" />Create job</Button>}
